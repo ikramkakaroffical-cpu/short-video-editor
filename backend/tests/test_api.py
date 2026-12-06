@@ -11,6 +11,7 @@ from app import key_check, main
 from app.key_check import KeyCheckError
 from app.key_store import KeyStore
 from app.uploads import UploadStore
+from app.video_job import VideoMaker
 
 SECRET = "sk-ant-api03-very-secret-value-a1B2"
 
@@ -40,7 +41,12 @@ def make_client(store, uploads, frontend_dir, monkeypatch):
 
     def build(ffmpeg=True, frontend=frontend_dir):
         monkeypatch.setattr(main, "ffmpeg_available", lambda: ffmpeg)
-        app = main.create_app(key_store=store, upload_store=uploads, frontend_dir=frontend)
+        app = main.create_app(
+            key_store=store,
+            upload_store=uploads,
+            video_maker=VideoMaker(uploads.folder.parent / "outputs"),
+            frontend_dir=frontend,
+        )
         return TestClient(app)
 
     return build

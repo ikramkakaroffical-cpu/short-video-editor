@@ -1,0 +1,181 @@
+"""Joins clips and pictures into one tall Shorts video with FFmpeg.
+
+The input is an edit plan: the clips in order, and one transition for each
+join between two clips. (The chat will fill in the same plan in a later step.)
+Everything happens in a single FFmpeg run:
+  1. each clip is fitted inside 1080x1920 (scaled and padded with black, never
+     stretched), set to 30 fps, and cut to its measured length;
+  2. pictures become still clips of PICTURE_SECONDS;
+  3. clips without sound get silence, so sound and picture stay in step;
+  4. neighbouring clips are joined with an xfade transition (sound is blended
+     with acrossfade), or simply placed one after the other for "none";
+  5. the result is encoded as H.264 video + AAC audio in an MP4.
+"""
+
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+WIDTH, HEIGHT, FPS = 1080, 1920, 30
+SAMPLE_RATE = 48000
+
+# The transitions the app offers (FFmpeg xfade names), and how long they take.
+TRANSITIONS = ["none", "fade", "dissolve", "slideleft", "wipeleft"]
+TRANSITION_SECONDS = 0.5
+
+
+class RenderError(Exception):
+    """FFmpeg could not make the video."""
+
+
+@dataclass
+class Clip:
+    path: Path
+    kind: str  # "video" or "picture"
+    seconds: float  # how long it lasts in the finished video
+    has_audio: bool
+
+
+def check_plan(clip_count: int, transitions: list[str]) -> None:
+    """Raise ValueError, with a message for the user, if the plan can't be made."""
+    if clip_count == 0:
+        raise ValueError("Please upload at least one clip or picture first.")
+    if len(transitions) != clip_count - 1:
+        raise ValueError("There must be one transition between each two clips.")
+    if any(t not in TRANSITIONS for t in transitions):
+        raise ValueError(f"Transitions can only be: {', '.join(TRANSITIONS)}.")
+
+
+def overlap(before: Clip, after: Clip, transition: str) -> float:
+    """How many seconds two clips overlap during a transition. A transition
+    never takes more than half of either clip, so very short clips still work."""
+    if transition == "none":
+        return 0.0
+    return min(TRANSITION_SECONDS, before.seconds / 2, after.seconds / 2)
+
+
+def total_seconds(clips: list[Clip], transitions: list[str]) -> float:
+    """Length of the finished video: all clips, minus the overlaps."""
+    overlaps = sum(overlap(a, b, t) for a, b, t in zip(clips, clips[1:], transitions))
+    return sum(c.seconds for c in clips) - overlaps
+
+
+def _inputs(clips: list[Clip]) -> list[str]:
+    args = []
+    for clip in clips:
+        if clip.kind == "picture":
+            # Repeat the one picture frame for the whole clip length.
+            args += ["-loop", "1", "-framerate", str(FPS), "-t", f"{clip.seconds:.3f}"]
+        args += ["-i", str(clip.path)]
+    return args
+
+
+def _prepare(i: int, clip: Clip) -> list[str]:
+    """Filters that turn input i into a standard video [v{i}] and sound [a{i}]."""
+    seconds = f"{clip.seconds:.3f}"
+    video = (
+        f"[{i}:v]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
+        f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,"
+        f"fps={FPS},format=yuv420p,"
+        # If the picture track ends early, hold the last frame; then cut to length.
+        f"tpad=stop_mode=clone:stop_duration={seconds},"
+        f"trim=duration={seconds},setpts=PTS-STARTPTS[v{i}]"
+    )
+    if clip.has_audio:
+        audio = (
+            f"[{i}:a]aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo,"
+            f"apad,atrim=duration={seconds},asetpts=PTS-STARTPTS[a{i}]"
+        )
+    else:
+        audio = (
+            f"anullsrc=channel_layout=stereo:sample_rate={SAMPLE_RATE},"
+            f"atrim=duration={seconds}[a{i}]"
+        )
+    return [video, audio]
+
+
+def build_command(clips: list[Clip], transitions: list[str], output: Path) -> list[str]:
+    """The full FFmpeg command for this edit plan."""
+    check_plan(len(clips), transitions)
+
+    filters = []
+    for i, clip in enumerate(clips):
+        filters += _prepare(i, clip)
+
+    video, audio = "v0", "a0"
+    length = clips[0].seconds
+    for i in range(1, len(clips)):
+        transition = transitions[i - 1]
+        joined_video, joined_audio = f"vj{i}", f"aj{i}"
+        if transition == "none":
+            # concat changes the video's internal clock; xfade needs both inputs
+            # on the same clock, so set it back to 1/30 for any transition after.
+            filters.append(
+                f"[{video}][v{i}]concat=n=2:v=1:a=0,settb=1/{FPS}[{joined_video}]"
+            )
+            filters.append(f"[{audio}][a{i}]concat=n=2:v=0:a=1[{joined_audio}]")
+            length += clips[i].seconds
+        else:
+            seconds = overlap(clips[i - 1], clips[i], transition)
+            start = length - seconds  # the transition starts this far into the video
+            filters.append(
+                f"[{video}][v{i}]xfade=transition={transition}:"
+                f"duration={seconds:.3f}:offset={start:.3f}[{joined_video}]"
+            )
+            filters.append(f"[{audio}][a{i}]acrossfade=d={seconds:.3f}[{joined_audio}]")
+            length += clips[i].seconds - seconds
+        video, audio = joined_video, joined_audio
+
+    return [
+        "ffmpeg", "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
+        *_inputs(clips),
+        "-filter_complex", ";".join(filters),
+        "-map", f"[{video}]", "-map", f"[{audio}]",
+        # Never longer than planned, even if a file lied about its length.
+        "-t", f"{length:.3f}",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-pix_fmt", "yuv420p", "-r", str(FPS),
+        "-c:a", "aac", "-b:a", "160k", "-ar", str(SAMPLE_RATE), "-ac", "2",
+        "-movflags", "+faststart",  # lets a browser start playing at once
+        "-f", "mp4", str(output),
+    ]
+
+
+def render(
+    clips: list[Clip],
+    transitions: list[str],
+    output: Path,
+    on_progress: Callable[[float], None] = lambda fraction: None,
+) -> None:
+    """Make the video at `output`. Reports progress from 0 to 1.
+    Raises RenderError if FFmpeg fails; no half-made file is left behind."""
+    length = total_seconds(clips, transitions)
+    command = build_command(clips, transitions, output)
+    # FFmpeg's warnings go to a temporary file, not a pipe: if a damaged clip
+    # made it print a lot, a full pipe would freeze FFmpeg (and this app).
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as errors:
+        try:
+            process = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=errors,
+                text=True, encoding="utf-8", errors="replace",
+            )
+        except OSError as error:
+            raise RenderError(f"could not start FFmpeg: {error}") from None
+        try:
+            # With "-progress pipe:1", FFmpeg writes lines like "out_time_us=1500000".
+            for line in process.stdout:
+                key, _, value = line.strip().partition("=")
+                if key == "out_time_us" and value.isdigit() and length > 0:
+                    on_progress(min(1.0, int(value) / 1_000_000 / length))
+            failed = process.wait() != 0
+        finally:
+            if process.poll() is None:  # something went wrong above: stop FFmpeg
+                process.kill()
+                process.wait()
+        if failed:
+            output.unlink(missing_ok=True)
+            errors.seek(0)
+            raise RenderError(errors.read().strip()[-2000:] or "FFmpeg failed")
+    on_progress(1.0)

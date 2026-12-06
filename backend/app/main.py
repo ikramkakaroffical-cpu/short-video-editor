@@ -12,11 +12,15 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app import key_check
-from app.config import FRONTEND_DIR, KEY_FILE, MAX_CLIP_SECONDS, MAX_UPLOAD_BYTES, UPLOADS_DIR
+from app.config import (
+    FRONTEND_DIR, KEY_FILE, MAX_CLIP_SECONDS, MAX_UPLOAD_BYTES, OUTPUTS_DIR, UPLOADS_DIR,
+)
 from app.ffmpeg_check import FFMPEG_MISSING_MESSAGE, ffmpeg_available
 from app.key_store import KeyStore, mask_key
-from app.media import ACCEPTED_EXTENSIONS, MediaError, kind_for, media_seconds
+from app.media import ACCEPTED_EXTENSIONS, MediaError, has_audio, kind_for, media_seconds
+from app.render import TRANSITIONS, Clip, check_plan
 from app.uploads import Upload, UploadStore, clip_seconds
+from app.video_job import VideoJob, VideoMaker
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -47,6 +51,29 @@ class UploadList(BaseModel):
     # Sent so the page can warn about a wrong or too-big file before uploading.
     accepted_extensions: list[str]
     max_upload_bytes: int
+    transitions: list[str]  # the transition styles the page can offer
+
+
+class NewOrder(BaseModel):
+    ids: list[str]
+
+
+class EditPlan(BaseModel):
+    """What to make: clip and picture ids in order, and one transition for each
+    join between two of them. The chat will fill in the same plan later."""
+
+    clips: list[str]
+    transitions: list[str]
+
+
+class MakeVideoRequest(EditPlan):
+    # The user's own date and time (like 20261206-153012), used in the video's
+    # name. In Docker the backend's clock is UTC, so the page sends its own.
+    local_time: str | None = None
+
+
+BUSY_MESSAGE = "Your video is still being made. Please wait until it is finished."
+CLIP_MISSING_MESSAGE = "One of the clips was not found. Please refresh the page and try again."
 
 
 UNSUPPORTED_MESSAGE = (
@@ -72,13 +99,17 @@ def too_big_message() -> str:
 def create_app(
     key_store: KeyStore | None = None,
     upload_store: UploadStore | None = None,
+    video_maker: VideoMaker | None = None,
     frontend_dir: Path = FRONTEND_DIR,
 ) -> FastAPI:
     store = key_store or KeyStore(KEY_FILE)
     uploads = upload_store or UploadStore(UPLOADS_DIR)
+    maker = video_maker or VideoMaker(OUTPUTS_DIR)
     # Only one upload is checked and saved at a time, so two at once can't
     # both slip under the length limit.
     upload_lock = threading.Lock()
+    # Starting a video and deleting a file never happen at the same moment.
+    job_lock = threading.Lock()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -86,6 +117,7 @@ def create_app(
         if not app.state.ffmpeg_found:
             logger.warning(FFMPEG_MISSING_MESSAGE)
         uploads.remove_partial_files()
+        maker.remove_partial_files()
         yield
 
     app = FastAPI(title="Short Video Editor", lifespan=lifespan)
@@ -141,6 +173,7 @@ def create_app(
             max_clip_seconds=MAX_CLIP_SECONDS,
             accepted_extensions=ACCEPTED_EXTENSIONS,
             max_upload_bytes=MAX_UPLOAD_BYTES,
+            transitions=TRANSITIONS,
         )
 
     @app.get("/api/uploads")
@@ -177,10 +210,24 @@ def create_app(
         finally:
             temp_path.unlink(missing_ok=True)  # only still there if the file was refused
 
+    @app.put("/api/uploads/order")
+    def reorder_uploads(body: NewOrder) -> UploadList:
+        try:
+            uploads.set_order(body.ids)
+        except ValueError:
+            raise HTTPException(
+                400, "The file list has changed. Please refresh the page and try again."
+            ) from None
+        return upload_list()
+
     @app.delete("/api/uploads/{upload_id}", status_code=204)
     def delete_upload(upload_id: str) -> Response:
-        if not uploads.delete(upload_id):
-            raise HTTPException(404, "That file was not found. It may already be deleted.")
+        with job_lock:
+            if maker.is_running():
+                # The file may be in use by FFmpeg (on Windows it can't be deleted then).
+                raise HTTPException(409, BUSY_MESSAGE)
+            if not uploads.delete(upload_id):
+                raise HTTPException(404, "That file was not found. It may already be deleted.")
         return Response(status_code=204)
 
     @app.get("/api/uploads/{upload_id}/thumbnail")
@@ -189,6 +236,46 @@ def create_app(
         if path is None:
             raise HTTPException(404, "No preview for this file.")
         return FileResponse(path, media_type="image/jpeg")
+
+    def load_clips(plan: EditPlan) -> list[Clip]:
+        """Check the plan and look up each clip on disk. Raises HTTPException if it's wrong."""
+        try:
+            check_plan(len(plan.clips), plan.transitions)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
+        known = {u.id: u for u in uploads.list()}
+        clips = []
+        for upload_id in plan.clips:
+            upload = known.get(upload_id)
+            path = uploads.media_path(upload_id)
+            if upload is None or upload.kind == "music" or path is None:
+                raise HTTPException(400, CLIP_MISSING_MESSAGE)
+            clips.append(Clip(
+                path=path,
+                kind=upload.kind,
+                seconds=upload.seconds,
+                has_audio=upload.kind == "video" and has_audio(path),
+            ))
+        return clips
+
+    @app.get("/api/video")
+    def video_status() -> VideoJob:
+        return maker.status()
+
+    @app.post("/api/video", status_code=202)
+    def make_video(body: MakeVideoRequest) -> VideoJob:
+        with job_lock:  # so a file can't be deleted between checking and starting
+            clips = load_clips(body)
+            if not maker.start(clips, body.transitions, body.local_time):
+                raise HTTPException(409, BUSY_MESSAGE)
+        return maker.status()
+
+    @app.get("/api/videos/{name}")
+    def get_video(name: str) -> FileResponse:
+        path = maker.video_path(name)
+        if path is None:
+            raise HTTPException(404, "That video was not found.")
+        return FileResponse(path, media_type="video/mp4")
 
     # The page itself. Mounted last so the /api routes above take priority.
     if frontend_dir.is_dir():

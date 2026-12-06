@@ -296,3 +296,61 @@ progress {
   height: 6px;
   accent-color: var(--accent);
 }
+
+/* Move up / down buttons on each clip */
+.order-buttons {
+  display: flex;
+  flex-direction: column;
+  width: 1.5rem;
+  flex-shrink: 0;
+}
+
+.icon-button {
+  background: none;
+  border: none;
+  color: var(--gray);
+  font-size: 0.7rem;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.icon-button:hover:not(:disabled) {
+  color: var(--accent);
+}
+
+.icon-button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+/* Make video bar (bottom of the uploads half) */
+.make-video {
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.row-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.row-controls label {
+  margin: 0;
+  font-weight: 600;
+}
+
+select {
+  flex: 1;
+  min-width: 10rem;
+  padding: 0.55rem 0.6rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: var(--text);
+  font: inherit;
+}

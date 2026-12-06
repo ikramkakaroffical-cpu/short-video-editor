@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import ChatPanel from "@/app/components/ChatPanel";
@@ -56,20 +56,46 @@ class FakeXHR {
 
 const ACCEPTED = [".mp4", ".mov", ".webm", ".mkv", ".jpg", ".jpeg", ".png", ".webp", ".mp3", ".wav", ".m4a"];
 
-// A pretend backend for the list and delete calls.
-function fakeBackend(initial: UploadedFile[], options: { deleteFails?: boolean } = {}) {
+const TRANSITIONS = ["none", "fade", "dissolve", "slideleft", "wipeleft"];
+
+type Job = { state: string; progress: number; video: string | null; message: string | null };
+const IDLE: Job = { state: "idle", progress: 0, video: null, message: null };
+
+// A pretend backend for the list, order, delete and video calls.
+// `jobs` are the answers to "how far is the video?", given one after another.
+function fakeBackend(
+  initial: UploadedFile[],
+  options: { deleteFails?: boolean; jobs?: Job[] } = {}
+) {
   const files = [...initial];
+  const jobs = [...(options.jobs ?? [])];
+  let job = IDLE;
+  const listing = () => {
+    const clip_seconds = files.filter((f) => f.kind !== "music").reduce((t, f) => t + f.seconds, 0);
+    return json({
+      files,
+      clip_seconds,
+      max_clip_seconds: 90,
+      accepted_extensions: ACCEPTED,
+      max_upload_bytes: 500 * 1024 * 1024,
+      transitions: TRANSITIONS,
+    });
+  };
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
-    if (url === "/api/uploads" && method === "GET") {
-      const clip_seconds = files.filter((f) => f.kind !== "music").reduce((t, f) => t + f.seconds, 0);
-      return json({
-        files,
-        clip_seconds,
-        max_clip_seconds: 90,
-        accepted_extensions: ACCEPTED,
-        max_upload_bytes: 500 * 1024 * 1024,
-      });
+    if (url === "/api/uploads" && method === "GET") return listing();
+    if (url === "/api/uploads/order" && method === "PUT") {
+      const ids: string[] = JSON.parse(init!.body as string).ids;
+      files.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+      return listing();
+    }
+    if (url === "/api/video" && method === "GET") {
+      if (jobs.length) job = jobs.shift()!;
+      return json(job);
+    }
+    if (url === "/api/video" && method === "POST") {
+      job = { ...IDLE, state: "running" };
+      return json(job, 202);
     }
     if (url.startsWith("/api/uploads/") && method === "DELETE") {
       if (options.deleteFails) {
@@ -115,6 +141,85 @@ describe("chat half", () => {
   it("does not send an empty message", () => {
     render(<ChatPanel />);
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+});
+
+describe("make video bar", () => {
+  it("offers the five transition styles, with Fade chosen", async () => {
+    fakeBackend([CLIP]);
+    render(<UploadPanel />);
+    const menu = await screen.findByLabelText("Between clips");
+    expect(within(menu).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "No transition (straight cut)", "Fade", "Dissolve", "Slide left", "Wipe left",
+    ]);
+    expect(menu).toHaveValue("fade");
+  });
+
+  it("can't make a video with no clips (music alone isn't enough)", async () => {
+    fakeBackend([SONG]);
+    render(<UploadPanel />);
+    expect(await screen.findByRole("button", { name: "Make video" })).toBeDisabled();
+    expect(screen.getByText("Upload a clip or picture to make a video.")).toBeInTheDocument();
+  });
+
+  it("sends the clips in order with the chosen style, shows progress, then the link", async () => {
+    const second = { ...CLIP, id: "eeeeeeeeeeee", name: "second.mp4" };
+    const { fetchMock } = fakeBackend([CLIP, SONG, second], {
+      jobs: [
+        IDLE,
+        { state: "running", progress: 0.4, video: null, message: null },
+        { state: "done", progress: 1, video: "video-20261206-120000.mp4", message: null },
+      ],
+    });
+    render(<UploadPanel />);
+    await userEvent.selectOptions(await screen.findByLabelText("Between clips"), "wipeleft");
+    await userEvent.click(screen.getByRole("button", { name: "Make video" }));
+
+    const sent = fetchMock.mock.calls.find(
+      ([url, init]) => url === "/api/video" && init?.method === "POST"
+    )!;
+    expect(JSON.parse(sent[1]!.body as string)).toEqual({
+      clips: ["aaaaaaaaaaaa", "eeeeeeeeeeee"], // music left out
+      transitions: ["wipeleft"],
+      local_time: expect.stringMatching(/^\d{8}-\d{6}$/), // names the video by the user's clock
+    });
+    expect(screen.getByRole("button", { name: "Make video" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Delete beach.mp4" })).toBeDisabled();
+
+    expect(await screen.findByText("Making your video… 40%", {}, { timeout: 3000 })).toBeInTheDocument();
+    const link = await screen.findByRole("link", { name: "Open video" }, { timeout: 3000 });
+    expect(link).toHaveAttribute("href", "/api/videos/video-20261206-120000.mp4");
+    expect(link).toHaveAttribute("target", "_blank");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Delete beach.mp4" })).toBeEnabled()
+    );
+  });
+
+  it("shows a plain message if the video fails", async () => {
+    fakeBackend([CLIP], {
+      jobs: [IDLE, { state: "failed", progress: 0, video: null, message: "The video couldn't be made." }],
+    });
+    render(<UploadPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Make video" }));
+    expect(await screen.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(
+      "couldn't be made"
+    );
+  });
+
+  it("doesn't show an old 'ready' message again after a refresh", async () => {
+    fakeBackend([CLIP], {
+      jobs: [{ state: "done", progress: 1, video: "video-20261206-120000.mp4", message: null }],
+    });
+    render(<UploadPanel />);
+    await screen.findByRole("button", { name: "Make video" });
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Open video" })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Make video" })).toBeEnabled();
+  });
+
+  it("picks up a video that was already being made after a refresh", async () => {
+    fakeBackend([CLIP], { jobs: [{ state: "running", progress: 0.7, video: null, message: null }] });
+    render(<UploadPanel />);
+    expect(await screen.findByText("Making your video… 70%")).toBeInTheDocument();
   });
 });
 
@@ -234,6 +339,27 @@ describe("uploads half", () => {
     render(<UploadPanel />);
     await userEvent.click(await screen.findByRole("button", { name: "Delete beach.mp4" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("may already be deleted");
+  });
+
+  it("moves a clip down, skipping music, and keeps the new order", async () => {
+    const { fetchMock } = fakeBackend([CLIP, SONG, { ...CLIP, id: "eeeeeeeeeeee", name: "second.mp4" }]);
+    render(<UploadPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Move beach.mp4 down" }));
+
+    const names = (await screen.findAllByText(/\.(mp4|mp3)$/)).map((el) => el.textContent);
+    expect(names).toEqual(["second.mp4", "song.mp3", "beach.mp4"]);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/uploads/order",
+      expect.objectContaining({ method: "PUT" })
+    );
+  });
+
+  it("can't move the first clip up or the last clip down, and music has no arrows", async () => {
+    fakeBackend([CLIP, { ...CLIP, id: "eeeeeeeeeeee", name: "second.mp4" }, SONG]);
+    render(<UploadPanel />);
+    expect(await screen.findByRole("button", { name: "Move beach.mp4 up" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move second.mp4 down" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Move song.mp3 up" })).not.toBeInTheDocument();
   });
 
   it("deletes a file", async () => {

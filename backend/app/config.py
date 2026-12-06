@@ -13,6 +13,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = Path(os.environ.get("DATA_DIR", PROJECT_ROOT / "data"))
 KEY_FILE = DATA_DIR / "api_key.json"
 UPLOADS_DIR = DATA_DIR / "uploads"
+OUTPUTS_DIR = DATA_DIR / "outputs"
 
 # Upload limits. Clips and pictures together may not go over MAX_CLIP_SECONDS
 # (the finished video is meant to be about one minute). Music does not count.
