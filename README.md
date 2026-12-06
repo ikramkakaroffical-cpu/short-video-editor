@@ -4,7 +4,7 @@ Edit TikToks, Reels and YouTube Shorts by chatting with AI. Upload your clips an
 
 It runs on your own PC. You use your own Claude API key, which is saved only on your PC.
 
-> **Status:** adding your Claude API key, uploading your files, joining them into one tall video with transitions, adding text in three ready styles, and captions made from the voice are built. The chat box is there, but AI editing is coming next.
+> **Status:** adding your Claude API key, uploading your files, joining them into one tall video with transitions, adding text in three ready styles, captions made from the voice, and background music are built. The chat box is there, but AI editing is coming next.
 
 You can run the app in **two ways**. Pick one.
 
@@ -160,15 +160,19 @@ Uploaded files are kept in `data/uploads/` and stay there when you stop and rest
    - **The first time**, it downloads a speech model (about 145 MB) once, so you need internet and a few minutes. It is saved in `data/models/` and kept (with Docker too), so later it starts straight away.
    - Read the list and **fix any wrong word**. Click **Remove** (or empty the box) to leave a line out.
    - If you change your clips, their order, or the transition after this, the captions no longer fit: click **Find the words again**.
-5. **Click "Make video".** A progress bar shows how far it has got. Short videos usually take a few seconds.
-6. When it says **"Your video is ready"**, click **Open video** to watch it in a new browser tab.
+5. **Add music (optional).** Upload a music file (MP3, WAV or M4A), then under "Music" pick it from the menu and choose **Quiet**, **Medium** (the default) or **Loud**.
+   - The music plays under your clips' own sound and is always quieter than the voices.
+   - It dips automatically while someone talks, and comes back up in the pauses.
+   - If the song is shorter than the video it starts again from the beginning; it fades out over the last 2 seconds.
+6. **Click "Make video".** A progress bar shows how far it has got. Short videos usually take a few seconds.
+7. When it says **"Your video is ready"**, click **Open video** to watch it in a new browser tab.
 
 What you get:
 
 - One tall video in the Shorts shape: 1080 × 1920, ready for TikTok, Reels and YouTube Shorts.
 - Clips of other shapes are fitted inside with black bars, never stretched.
 - Each picture is shown for 3 seconds.
-- Each clip keeps its own sound. Music isn't added yet.
+- Each clip keeps its own sound, with your music (if you chose some) mixed underneath.
 
 Finished videos are saved in `data/outputs/`, named by date and time, for example `video-20261206-153012.mp4`.
 
@@ -189,6 +193,7 @@ Finished videos are saved in `data/outputs/`, named by date and time, for exampl
 - **"The speech model couldn't be downloaded"**: the first time needs internet. Check your connection and click Find the words again.
 - **"Finding the words didn't work"**: try again. If it keeps happening, a clip may be damaged.
 - **"The app is still finding the words"**: wait for it to finish before deleting files.
+- **"The music file was not found"**: the song was deleted. Pick the music again in the Music menu (or upload it again).
 
 ## Credits
 

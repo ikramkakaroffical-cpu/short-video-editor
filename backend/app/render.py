@@ -10,7 +10,9 @@ Everything happens in a single FFmpeg run:
   4. neighbouring clips are joined with an xfade transition (sound is blended
      with acrossfade), or simply placed one after the other for "none";
   5. any text items are drawn on top (see text.py);
-  6. the result is encoded as H.264 video + AAC audio in an MP4.
+  6. any background music is mixed under the clips' sound, quieter, and
+     pushed down further while someone talks ("ducking");
+  7. the result is encoded as H.264 video + AAC audio in an MP4.
 """
 
 import shutil
@@ -29,6 +31,17 @@ SAMPLE_RATE = 48000
 TRANSITIONS = ["none", "fade", "dissolve", "slideleft", "wipeleft"]
 TRANSITION_SECONDS = 0.5
 
+# Background music: how loud it is under the clips' own sound (1 = as recorded).
+MUSIC_LEVELS = {"quiet": 0.12, "medium": 0.22, "loud": 0.35}
+DEFAULT_MUSIC_LEVEL = "medium"
+MUSIC_FADE_SECONDS = 2.0  # fade-out at the end of the video
+# "Ducking": while the clips' sound (a voice) is playing, the music is pushed
+# down further. Above this loudness the clips' sound counts as "someone talking".
+DUCK_THRESHOLD = 0.03
+DUCK_RATIO = 8  # how strongly the music is pushed down while someone talks
+DUCK_ATTACK_MS = 20  # how fast the music dips when someone starts talking
+DUCK_RELEASE_MS = 300  # how fast it comes back up after they stop
+
 
 class RenderError(Exception):
     """FFmpeg could not make the video."""
@@ -40,6 +53,18 @@ class Clip:
     kind: str  # "video" or "picture"
     seconds: float  # how long it lasts in the finished video
     has_audio: bool
+
+
+@dataclass
+class Music:
+    path: Path
+    level: str  # one of MUSIC_LEVELS
+
+
+def check_music_level(level: str) -> None:
+    """Raise ValueError, with a message for the user, if the music level is unknown."""
+    if level not in MUSIC_LEVELS:
+        raise ValueError(f"Music volume can only be: {', '.join(MUSIC_LEVELS)}.")
 
 
 def check_plan(clip_count: int, transitions: list[str]) -> None:
@@ -166,11 +191,33 @@ def render_audio(clips: list[Clip], transitions: list[str], output: Path) -> Non
         raise RenderError(result.stderr.strip()[-2000:] or "FFmpeg failed")
 
 
+def _music_filters(index: int, music: Music, length: float, sound: str) -> list[str]:
+    """Filters that put the music (input `index`) under the clips' sound `sound`.
+    The result is labelled [withmusic]. The music is looped by its input
+    (-stream_loop), turned down to its level, cut to the video's length and
+    faded out; while the clips' sound is playing it is pushed down further."""
+    fade = min(MUSIC_FADE_SECONDS, length / 2)
+    return [
+        f"[{index}:a]aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo,"
+        f"volume={MUSIC_LEVELS[music.level]},"
+        f"atrim=duration={length:.3f},asetpts=PTS-STARTPTS,"
+        f"afade=t=out:st={length - fade:.3f}:d={fade:.3f}[music]",
+        # The clips' sound is used twice: heard in the mix, and as the trigger
+        # that tells the music when to duck.
+        f"[{sound}]asplit=2[clipsound][duckkey]",
+        f"[music][duckkey]sidechaincompress=threshold={DUCK_THRESHOLD}:ratio={DUCK_RATIO}:"
+        f"attack={DUCK_ATTACK_MS}:release={DUCK_RELEASE_MS}[ducked]",
+        # normalize=0 keeps the clips' sound at full volume (amix would halve it).
+        "[clipsound][ducked]amix=inputs=2:duration=first:normalize=0[withmusic]",
+    ]
+
+
 def build_command(
     clips: list[Clip],
     transitions: list[str],
     output: Path,
     texts: Sequence[TextItem] = (),
+    music: Music | None = None,
 ) -> list[str]:
     """The full FFmpeg command for this edit plan. With texts, FFmpeg must run
     in a folder holding the font and the text files (render() sets this up)."""
@@ -180,9 +227,18 @@ def build_command(
         filters.append(f"[{video}]{','.join(text_filters(list(texts)))}[vtext]")
         video = "vtext"
 
+    music_input = []
+    if music is not None:
+        check_music_level(music.level)
+        # The music is the last input; -stream_loop -1 repeats a short song.
+        music_input = ["-stream_loop", "-1", "-i", str(music.path)]
+        filters += _music_filters(len(clips), music, length, audio)
+        audio = "withmusic"
+
     return [
         "ffmpeg", "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
         *_inputs(clips),
+        *music_input,
         "-filter_complex", ";".join(filters),
         "-map", f"[{video}]", "-map", f"[{audio}]",
         # Never longer than planned, even if a file lied about its length.
@@ -201,11 +257,14 @@ def render(
     output: Path,
     on_progress: Callable[[float], None] = lambda fraction: None,
     texts: Sequence[TextItem] = (),
+    music: Music | None = None,
 ) -> None:
     """Make the video at `output`. Reports progress from 0 to 1.
     Raises RenderError if FFmpeg fails; no half-made file is left behind."""
     length = total_seconds(clips, transitions)
     clips = [replace(clip, path=clip.path.resolve()) for clip in clips]
+    if music is not None:
+        music = replace(music, path=music.path.resolve())
     # FFmpeg runs inside a temporary folder holding the text files and font,
     # so the command can name them without Windows drive letters (which
     # FFmpeg's filter syntax handles badly). Clip and output paths are absolute.
@@ -219,7 +278,7 @@ def render(
             shutil.copyfile(FONT_FILE, Path(workdir) / "font.ttf")
             for name, words in text_files(list(texts)).items():
                 (Path(workdir) / name).write_text(words, encoding="utf-8")
-        command = build_command(clips, transitions, output.resolve(), texts)
+        command = build_command(clips, transitions, output.resolve(), texts, music)
         # Give FFmpeg its filter graph in a file: with many captions it can be
         # longer than Windows allows for a whole command (about 32,000 characters).
         # (-filter_complex_script works on both FFmpeg 5.1 in Docker and newer.)

@@ -16,10 +16,11 @@ import {
 } from "@/lib/api";
 import { usePolling } from "@/lib/usePolling";
 import CaptionsEditor, { toCaptionRows, type CaptionRow } from "./CaptionsEditor";
+import MusicPicker from "./MusicPicker";
 import TextItemsEditor, { toTextItems, type TextRow } from "./TextItemsEditor";
 
 // Joins the clips and pictures in list order, with one transition style for
-// every join, plus any text and captions. (Later the chat will do this itself.)
+// every join, plus any text, captions and music. (Later the chat will do this itself.)
 
 // Friendly names for the styles the backend offers (keep in step with
 // TRANSITIONS in backend/app/render.py; a new one shows its raw name).
@@ -45,6 +46,12 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
   const [captionJob, setCaptionJob] = useState<CaptionJob | null>(null);
   const [captionRows, setCaptionRows] = useState<CaptionRow[]>([]);
   const [captionStyle, setCaptionStyle] = useState("clean");
+  const [chosenSong, setChosenSong] = useState("");
+  const [musicLevel, setMusicLevel] = useState(settings.default_music_level);
+
+  const songs = settings.files.filter((f) => f.kind === "music");
+  // If the chosen song was deleted, there is no music.
+  const songId = songs.some((s) => s.id === chosenSong) ? chosenSong : "";
 
   const running = job?.state === "running";
   const listening = isListening(captionJob);
@@ -104,7 +111,8 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
               lines: captionRows.map(({ text, start, end }) => ({ text, start, end })),
             }
           : undefined;
-      setJob(await startVideo({ ...plan, texts: toTextItems(textRows), captions }));
+      const music = songId ? { id: songId, volume: musicLevel } : undefined;
+      setJob(await startVideo({ ...plan, texts: toTextItems(textRows), captions, music }));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -130,6 +138,15 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
         stale={captionsStale}
         canFind={clips.length > 0}
         onFind={findWords}
+        disabled={running}
+      />
+      <MusicPicker
+        songs={songs}
+        songId={songId}
+        onSongChange={setChosenSong}
+        level={musicLevel}
+        onLevelChange={setMusicLevel}
+        levels={settings.music_levels}
         disabled={running}
       />
       <div className="row-controls">

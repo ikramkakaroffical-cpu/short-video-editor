@@ -1,17 +1,14 @@
 """Integration tests: ordering clips and making a video through the real app."""
 
 import threading
-import time
 
 import pytest
-from fastapi.testclient import TestClient
 
-from app import main, video_job
-from app.key_store import KeyStore
+from app import video_job
 from app.render import RenderError
 from app.uploads import UploadStore
 from app.video_job import VideoMaker
-from tests.conftest import needs_ffmpeg
+from tests.conftest import make_test_app, needs_ffmpeg, upload, wait_for
 
 pytestmark = needs_ffmpeg
 
@@ -23,31 +20,12 @@ def maker(tmp_path):
 
 @pytest.fixture
 def client(tmp_path, maker):
-    app = main.create_app(
-        key_store=KeyStore(tmp_path / "api_key.json"),
-        upload_store=UploadStore(tmp_path / "uploads"),
-        video_maker=maker,
-        frontend_dir=tmp_path / "no-frontend",
-    )
-    with TestClient(app) as c:
+    with make_test_app(tmp_path, video_maker=maker) as c:
         yield c
 
 
-def upload(client, path, name=None):
-    with open(path, "rb") as f:
-        response = client.post("/api/uploads", files={"file": (name or path.name, f)})
-    assert response.status_code == 201
-    return response.json()["id"]
-
-
 def wait_until_finished(client, seconds=60):
-    deadline = time.time() + seconds
-    while time.time() < deadline:
-        job = client.get("/api/video").json()
-        if job["state"] != "running":
-            return job
-        time.sleep(0.2)
-    raise AssertionError("the video took too long")
+    return wait_for(client, "/api/video", seconds)
 
 
 # --- order ---
@@ -219,12 +197,6 @@ def test_half_made_videos_are_cleaned_up_on_start(tmp_path, maker):
     maker.folder.mkdir(parents=True)
     partial = maker.folder / "video-20260101-120000.mp4.part"
     partial.write_bytes(b"half")
-    app = main.create_app(
-        key_store=KeyStore(tmp_path / "k.json"),
-        upload_store=UploadStore(tmp_path / "uploads"),
-        video_maker=maker,
-        frontend_dir=tmp_path / "x",
-    )
-    with TestClient(app):
+    with make_test_app(tmp_path, video_maker=maker):
         pass
     assert not partial.exists()

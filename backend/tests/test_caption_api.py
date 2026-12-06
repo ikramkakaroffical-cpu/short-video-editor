@@ -2,18 +2,13 @@
 the real app. Most use a pretend listener; the last one uses the real model."""
 
 import threading
-import time
 
 import pytest
-from fastapi.testclient import TestClient
 
-from app import main
 from app.caption_job import CaptionFinder
 from app.captions import Word
-from app.key_store import KeyStore
-from app.uploads import UploadStore
-from app.video_job import VideoMaker
-from tests.conftest import needs_ffmpeg
+from tests.conftest import make_test_app, needs_ffmpeg, upload
+from tests.conftest import wait_for as wait
 
 pytestmark = needs_ffmpeg
 
@@ -21,31 +16,8 @@ HEARD = [Word("Hello", 0.1, 0.5), Word("everyone.", 0.6, 1.1), Word("Welcome", 1
 
 
 def make_client(tmp_path, listener=None):
-    app = main.create_app(
-        key_store=KeyStore(tmp_path / "api_key.json"),
-        upload_store=UploadStore(tmp_path / "uploads"),
-        video_maker=VideoMaker(tmp_path / "outputs"),
-        caption_finder=CaptionFinder(listener),
-        frontend_dir=tmp_path / "no-frontend",
-    )
-    return TestClient(app)
-
-
-def upload(client, path):
-    with open(path, "rb") as f:
-        response = client.post("/api/uploads", files={"file": (path.name, f)})
-    assert response.status_code == 201
-    return response.json()["id"]
-
-
-def wait(client, address, busy=("preparing", "listening", "running"), seconds=120):
-    deadline = time.time() + seconds
-    while time.time() < deadline:
-        job = client.get(address).json()
-        if job["state"] not in busy:
-            return job
-        time.sleep(0.2)
-    raise AssertionError(f"{address} took too long")
+    """The real app with a pretend listener (or the real speech model if None)."""
+    return make_test_app(tmp_path, caption_finder=CaptionFinder(listener))
 
 
 def test_nothing_found_yet(tmp_path):

@@ -31,6 +31,8 @@ function fakeBackend(initial: Status, reject?: { status: number; detail: string 
         text_styles: ["bold", "clean", "highlight"],
         max_text_chars: 80,
         max_text_items: 10,
+        music_levels: ["quiet", "medium", "loud"],
+      default_music_level: "medium",
       });
     }
     if (url === "/api/video") return json({ state: "idle", progress: 0, video: null, message: null });
