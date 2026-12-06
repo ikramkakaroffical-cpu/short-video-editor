@@ -100,19 +100,15 @@ def _prepare(i: int, clip: Clip) -> list[str]:
     return [video, audio]
 
 
-def build_command(
-    clips: list[Clip],
-    transitions: list[str],
-    output: Path,
-    texts: Sequence[TextItem] = (),
-) -> list[str]:
-    """The full FFmpeg command for this edit plan. With texts, FFmpeg must run
-    in a folder holding the font and the text files (render() sets this up)."""
+def _join(clips: list[Clip], transitions: list[str], with_video: bool = True):
+    """Filters that join all clips. Returns (filters, video label, sound label,
+    length in seconds). With with_video=False only the sound is joined."""
     check_plan(len(clips), transitions)
 
     filters = []
     for i, clip in enumerate(clips):
-        filters += _prepare(i, clip)
+        video_filter, audio_filter = _prepare(i, clip)
+        filters += [video_filter, audio_filter] if with_video else [audio_filter]
 
     video, audio = "v0", "a0"
     length = clips[0].seconds
@@ -122,21 +118,63 @@ def build_command(
         if transition == "none":
             # concat changes the video's internal clock; xfade needs both inputs
             # on the same clock, so set it back to 1/30 for any transition after.
-            filters.append(
-                f"[{video}][v{i}]concat=n=2:v=1:a=0,settb=1/{FPS}[{joined_video}]"
-            )
+            if with_video:
+                filters.append(
+                    f"[{video}][v{i}]concat=n=2:v=1:a=0,settb=1/{FPS}[{joined_video}]"
+                )
             filters.append(f"[{audio}][a{i}]concat=n=2:v=0:a=1[{joined_audio}]")
             length += clips[i].seconds
         else:
             seconds = overlap(clips[i - 1], clips[i], transition)
             start = length - seconds  # the transition starts this far into the video
-            filters.append(
-                f"[{video}][v{i}]xfade=transition={transition}:"
-                f"duration={seconds:.3f}:offset={start:.3f}[{joined_video}]"
-            )
+            if with_video:
+                filters.append(
+                    f"[{video}][v{i}]xfade=transition={transition}:"
+                    f"duration={seconds:.3f}:offset={start:.3f}[{joined_video}]"
+                )
             filters.append(f"[{audio}][a{i}]acrossfade=d={seconds:.3f}[{joined_audio}]")
             length += clips[i].seconds - seconds
         video, audio = joined_video, joined_audio
+    return filters, video, audio, length
+
+
+def build_audio_command(clips: list[Clip], transitions: list[str], output: Path) -> list[str]:
+    """FFmpeg command that makes only the joined sound, as a 16 kHz mono WAV
+    (what the speech recogniser needs). Its timing matches the finished video."""
+    filters, _, audio, length = _join(clips, transitions, with_video=False)
+    return [
+        "ffmpeg", "-y", "-v", "error", "-nostats",
+        *_inputs(clips),
+        "-filter_complex", ";".join(filters),
+        "-map", f"[{audio}]", "-t", f"{length:.3f}",
+        "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav", str(output),
+    ]
+
+
+def render_audio(clips: list[Clip], transitions: list[str], output: Path) -> None:
+    """Make the joined sound at `output` (see build_audio_command). Raises RenderError."""
+    clips = [replace(clip, path=clip.path.resolve()) for clip in clips]
+    try:
+        result = subprocess.run(
+            build_audio_command(clips, transitions, output),
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise RenderError(f"could not make the sound: {error}") from None
+    if result.returncode != 0:
+        output.unlink(missing_ok=True)
+        raise RenderError(result.stderr.strip()[-2000:] or "FFmpeg failed")
+
+
+def build_command(
+    clips: list[Clip],
+    transitions: list[str],
+    output: Path,
+    texts: Sequence[TextItem] = (),
+) -> list[str]:
+    """The full FFmpeg command for this edit plan. With texts, FFmpeg must run
+    in a folder holding the font and the text files (render() sets this up)."""
+    filters, video, audio, length = _join(clips, transitions)
 
     if texts:
         filters.append(f"[{video}]{','.join(text_filters(list(texts)))}[vtext]")
@@ -182,6 +220,12 @@ def render(
             for name, words in text_files(list(texts)).items():
                 (Path(workdir) / name).write_text(words, encoding="utf-8")
         command = build_command(clips, transitions, output.resolve(), texts)
+        # Give FFmpeg its filter graph in a file: with many captions it can be
+        # longer than Windows allows for a whole command (about 32,000 characters).
+        # (-filter_complex_script works on both FFmpeg 5.1 in Docker and newer.)
+        at = command.index("-filter_complex")
+        (Path(workdir) / "graph.txt").write_text(command[at + 1], encoding="utf-8")
+        command[at:at + 2] = ["-filter_complex_script", "graph.txt"]
         try:
             process = subprocess.Popen(
                 command, stdout=subprocess.PIPE, stderr=errors, cwd=workdir,

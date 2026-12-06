@@ -101,9 +101,52 @@ export type VideoJob = {
 // No end (null) means "until the end of the video".
 export type TextItem = { text: string; style: string; start: number; end: number | null };
 
-// Clip and picture ids in order, one transition for each join between two,
-// and any text to show on top.
-export type EditPlan = { clips: string[]; transitions: string[]; texts: TextItem[] };
+// A caption from the voice: its words and when it shows.
+export type CaptionLine = { text: string; start: number; end: number };
+
+// Clip and picture ids in order, and one transition for each join between two.
+export type ClipPlan = { clips: string[]; transitions: string[] };
+
+// What to make: the clips, any text on top, and any captions (found, then
+// corrected by the user) in one style.
+export type EditPlan = ClipPlan & {
+  texts: TextItem[];
+  captions?: { style: string; lines: CaptionLine[] };
+};
+
+export type CaptionJob = {
+  state: "idle" | "preparing" | "listening" | "done" | "no_speech" | "failed";
+  progress: number; // 0 to 1, while listening
+  message: string | null; // download note, no speech, or failure
+  language: string | null; // language code heard, e.g. "en"
+  captions: CaptionLine[];
+  // The clips and transitions the captions were found for.
+  clips: string[];
+  transitions: string[];
+};
+
+export function isListening(job: CaptionJob | null): boolean {
+  return job?.state === "preparing" || job?.state === "listening";
+}
+
+/** A short label for "these clips joined with these transitions", to tell
+ * whether captions still match the clips. */
+export function clipsKey(plan: ClipPlan): string {
+  return `${plan.clips.join(",")}|${plan.transitions.join(",")}`;
+}
+
+export async function getCaptionJob(): Promise<CaptionJob> {
+  return (await request("/api/captions")).json();
+}
+
+export async function findCaptions(plan: ClipPlan): Promise<CaptionJob> {
+  const response = await request("/api/captions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(plan),
+  });
+  return response.json();
+}
 
 // The user's date and time, like "20261206-153012", used to name the video.
 export function localTimeStamp(now = new Date()): string {

@@ -7,7 +7,6 @@ half-made video never looks finished.
 
 import logging
 import re
-import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -15,6 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from app.jobs import JobRunner
 from app.render import Clip, render
 from app.text import TextItem
 
@@ -35,19 +35,12 @@ class VideoJob(BaseModel):
     message: str | None = None  # shown to the user if it failed
 
 
-class VideoMaker:
+class VideoMaker(JobRunner):
+    BUSY_STATES = ("running",)
+
     def __init__(self, folder: Path):
+        super().__init__(VideoJob())
         self.folder = folder
-        self._lock = threading.Lock()
-        self._job = VideoJob()
-
-    def status(self) -> VideoJob:
-        with self._lock:
-            return self._job.model_copy()
-
-    def is_running(self) -> bool:
-        with self._lock:
-            return self._job.state == "running"
 
     def start(
         self,
@@ -60,15 +53,10 @@ class VideoMaker:
         `stamp` (like 20261206-153012) names the video after the user's own
         clock; without it, this computer's clock is used. `texts` must already
         be checked (text.check_texts)."""
-        with self._lock:
-            if self._job.state == "running":
-                return False
-            self._job = VideoJob(state="running")
+        if self.is_running():
+            return False
         name = self._new_name(stamp if stamp and STAMP.fullmatch(stamp) else None)
-        threading.Thread(
-            target=self._make, args=(clips, transitions, texts, name), daemon=True
-        ).start()
-        return True
+        return self._begin(VideoJob(state="running"), self._make, clips, transitions, texts, name)
 
     def video_path(self, name: str) -> Path | None:
         """A finished video's path. Only names this app creates are accepted."""
@@ -101,10 +89,6 @@ class VideoMaker:
             logger.exception("Making the video failed")
             partial.unlink(missing_ok=True)
             self._update(state="failed", progress=0.0, message=FAILED_MESSAGE)
-
-    def _update(self, **changes) -> None:
-        with self._lock:
-            self._job = self._job.model_copy(update=changes)
 
     def _new_name(self, stamp: str | None) -> str:
         self.folder.mkdir(parents=True, exist_ok=True)

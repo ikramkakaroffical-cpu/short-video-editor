@@ -4,7 +4,7 @@ Edit TikToks, Reels and YouTube Shorts by chatting with AI. Upload your clips an
 
 It runs on your own PC. You use your own Claude API key, which is saved only on your PC.
 
-> **Status:** adding your Claude API key, uploading your files, joining them into one tall video with transitions, and adding text in three ready styles are built. The chat box is there, but AI editing is coming next.
+> **Status:** adding your Claude API key, uploading your files, joining them into one tall video with transitions, adding text in three ready styles, and captions made from the voice are built. The chat box is there, but AI editing is coming next.
 
 You can run the app in **two ways**. Pick one.
 
@@ -154,8 +154,14 @@ Uploaded files are kept in `data/uploads/` and stay there when you stop and rest
    - Set **from** and **to** in seconds of the finished video. Leave "from" empty to start at the beginning, and "to" empty to show it until the end.
    - You can add up to 10 texts. Long text wraps onto up to 3 lines, and gets a bit smaller if needed.
    - Emojis can't be shown; they appear as empty boxes.
-4. **Click "Make video".** A progress bar shows how far it has got. Short videos usually take a few seconds.
-5. When it says **"Your video is ready"**, click **Open video** to watch it in a new browser tab.
+4. **Add captions from the voice (optional).** Under "Captions from the voice":
+   - Pick a style (the same three as text) and click **Find the words**.
+   - The app listens to the voices in your clips **on your own computer** and writes the words, a few at a time, in time with the speech. No sound is sent anywhere, and no extra key is needed. It works out the language by itself.
+   - **The first time**, it downloads a speech model (about 145 MB) once, so you need internet and a few minutes. It is saved in `data/models/` and kept (with Docker too), so later it starts straight away.
+   - Read the list and **fix any wrong word**. Click **Remove** (or empty the box) to leave a line out.
+   - If you change your clips, their order, or the transition after this, the captions no longer fit: click **Find the words again**.
+5. **Click "Make video".** A progress bar shows how far it has got. Short videos usually take a few seconds.
+6. When it says **"Your video is ready"**, click **Open video** to watch it in a new browser tab.
 
 What you get:
 
@@ -178,6 +184,11 @@ Finished videos are saved in `data/outputs/`, named by date and time, for exampl
 - **"… is too long to fit on the video"**: shorten that text, or split it into two texts with different times.
 - **"… starts after the video ends"** or **"… must end after it starts"**: check the text's from and to seconds.
 - **Port 8000 is busy**: another program is using it. Stop that program, or stop an old copy of this app with the stop script.
+
+- **"We couldn't hear any speech in your video"**: the clips have no talking (or it's too quiet), so no captions are added.
+- **"The speech model couldn't be downloaded"**: the first time needs internet. Check your connection and click Find the words again.
+- **"Finding the words didn't work"**: try again. If it keeps happening, a clip may be damaged.
+- **"The app is still finding the words"**: wait for it to finish before deleting files.
 
 ## Credits
 

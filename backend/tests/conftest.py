@@ -2,8 +2,11 @@
 
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 needs_ffmpeg = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -52,6 +55,12 @@ def media(tmp_path_factory):
     files["black_picture"] = folder / "black.png"
     _ffmpeg("-f", "lavfi", "-i", "color=c=black:size=1080x1920", "-frames:v", "1",
             str(files["black_picture"]))
+    # A video clip whose sound is a voice saying (made with Windows text-to-speech):
+    # "Hello everyone. Welcome to my channel. Today we are going to the beach."
+    files["speech_clip"] = folder / "speech.mp4"
+    _ffmpeg("-f", "lavfi", "-i", "color=c=gray:size=160x284:rate=10",
+            "-i", str(FIXTURES / "speech.wav"), "-shortest",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", str(files["speech_clip"]))
     files["tall_silent"] = folder / "tall.mp4"
     _ffmpeg("-f", "lavfi", "-i", "testsrc=size=180x320:rate=24", "-t", "1.5",
             "-pix_fmt", "yuv420p", str(files["tall_silent"]))

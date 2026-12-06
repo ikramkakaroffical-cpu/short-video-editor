@@ -387,6 +387,32 @@ progress {
   padding: 0.45rem 0.5rem;
 }
 
+/* Captions list */
+.caption-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+.caption-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.caption-time {
+  width: 5.5rem;
+  flex-shrink: 0;
+}
+
+.caption-row input {
+  flex: 1;
+  padding: 0.45rem 0.6rem;
+}
+
 .add-text {
   align-self: flex-start;
   margin-left: 0;
