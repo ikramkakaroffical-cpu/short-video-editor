@@ -10,7 +10,20 @@ It only edits what the user uploads. It does not create new video.
 
 The user downloads the project from GitHub, runs it on their own PC, and adds their own Claude API key on the first screen.
 
-The current implementation is an empty project. Nothing is built yet.
+## Current state
+
+Done: NOED-2 (Step 1: the app opens). What exists now:
+
+- First page: the user pastes their Claude API key. The backend checks it with Anthropic (`models.list`, free, no tokens) and saves it in `data/api_key.json`, so it is asked for only once. Keys with spaces or line breaks are refused. The full key is never logged or sent back to the page; the page only sees the last 4 characters.
+- Main page: chat on the left half, "Your files" on the right half. Both are placeholders ("Coming soon"). A "Change key" button lets the user replace or remove the key.
+- FFmpeg check on start: if FFmpeg is missing, the page shows a clear install message instead of the app.
+- Backend API (`backend/app/main.py`): `GET /api/status` (ffmpeg_found, ffmpeg_message, has_key, key_hint), `POST /api/key`, `DELETE /api/key`. The built frontend (`frontend/out/`) is served at `/`.
+- Backend files: `config.py` (paths), `key_store.py`, `key_check.py`, `ffmpeg_check.py`, `main.py` (`create_app()` factory, used by tests).
+- Frontend: one Next.js page (`frontend/app/page.tsx`) with components in `frontend/app/components/`; all backend calls go through `frontend/lib/api.ts`.
+- Tests: backend `cd backend && uv run pytest` (tests marked `live` call the real Anthropic API using the `.env` key); frontend `cd frontend && npm test` (Vitest + Testing Library).
+- Scripts: Mac and Linux Docker scripts share `scripts/docker-start.sh` and `scripts/docker-stop.sh`. The local scripts keep the backend's process id in `.run/` (git-ignored), check the id is really the app before acting, refuse to start if port 8000 is busy, and only report "running" once the app answers.
+
+Not built yet: uploads, chat and edit plan, FFmpeg editing, captions, music.
 
 ## Development process
 
@@ -97,3 +110,5 @@ Backend available at http://localhost:8000 in both ways
 - Accent Blue: `#4f8cff` (buttons and links)
 - Text: `#f2f4f8`
 - Gray Text: `#8a91a0`
+- Error Text: `#ff6b6b` (error messages only)
+- Border: `#262a33` (faint lines around panels and inputs)

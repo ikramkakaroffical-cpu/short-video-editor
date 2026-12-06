@@ -3,3 +3,11 @@
 
 # User data: uploads, finished videos, saved API key
 data/
+
+# Files made while the app runs locally (process id, logs)
+.run/
+
+# Python
+backend/.venv/
+__pycache__/
+.pytest_cache/
