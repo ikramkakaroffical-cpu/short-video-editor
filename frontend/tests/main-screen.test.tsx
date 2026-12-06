@@ -105,6 +105,8 @@ function fakeBackend(
       text_styles: ["bold", "clean", "highlight"],
       max_text_chars: 80,
       max_text_items: options.maxTextItems ?? 10,
+      music_levels: ["quiet", "medium", "loud"],
+      default_music_level: "medium",
     });
   };
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -468,6 +470,55 @@ describe("captions from the voice", () => {
   });
 });
 
+describe("music", () => {
+  function sentPlan(fetchMock: ReturnType<typeof vi.fn>) {
+    const call = fetchMock.mock.calls.find(
+      ([url, init]) => url === "/api/video" && (init as RequestInit)?.method === "POST"
+    )!;
+    return JSON.parse((call[1] as RequestInit).body as string);
+  }
+
+  it("explains how to add music when no music file is uploaded", async () => {
+    fakeBackend([CLIP]);
+    render(<UploadPanel />);
+    expect(await screen.findByText(/Upload a music file/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Music")).not.toBeInTheDocument();
+  });
+
+  it("has no music unless the user picks a song", async () => {
+    const { fetchMock } = fakeBackend([CLIP, SONG]);
+    render(<UploadPanel />);
+    expect(await screen.findByLabelText("Music")).toHaveValue("");
+    expect(screen.queryByLabelText("Music volume")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Make video" }));
+    expect(sentPlan(fetchMock).music).toBeUndefined();
+  });
+
+  it("sends the chosen song and volume (Medium unless changed)", async () => {
+    const { fetchMock } = fakeBackend([CLIP, SONG]);
+    render(<UploadPanel />);
+    await userEvent.selectOptions(await screen.findByLabelText("Music"), "song.mp3");
+    const volume = screen.getByLabelText("Music volume");
+    expect(volume).toHaveValue("medium");
+    expect(within(volume).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Quiet", "Medium", "Loud",
+    ]);
+    await userEvent.selectOptions(volume, "loud");
+    await userEvent.click(screen.getByRole("button", { name: "Make video" }));
+    expect(sentPlan(fetchMock).music).toEqual({ id: "bbbbbbbbbbbb", volume: "loud" });
+  });
+
+  it("doesn't send a song that was deleted after choosing it", async () => {
+    const { fetchMock } = fakeBackend([CLIP, SONG]);
+    render(<UploadPanel />);
+    await userEvent.selectOptions(await screen.findByLabelText("Music"), "song.mp3");
+    await userEvent.click(screen.getByRole("button", { name: "Delete song.mp3" }));
+    await waitFor(() => expect(screen.queryByText("song.mp3")).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole("button", { name: "Make video" }));
+    expect(sentPlan(fetchMock).music).toBeUndefined();
+  });
+});
+
 describe("uploads half", () => {
   it("lists uploaded files with length, size and total", async () => {
     fakeBackend([CLIP, SONG]);
@@ -591,8 +642,13 @@ describe("uploads half", () => {
     render(<UploadPanel />);
     await userEvent.click(await screen.findByRole("button", { name: "Move beach.mp4 down" }));
 
-    const names = (await screen.findAllByText(/\.(mp4|mp3)$/)).map((el) => el.textContent);
-    expect(names).toEqual(["second.mp4", "song.mp3", "beach.mp4"]);
+    await waitFor(() => {
+      // Only the names in the file list (the music menu also shows song names).
+      const names = Array.from(document.querySelectorAll(".file-list .file-name")).map(
+        (el) => el.textContent
+      );
+      expect(names).toEqual(["second.mp4", "song.mp3", "beach.mp4"]);
+    });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/uploads/order",
       expect.objectContaining({ method: "PUT" })

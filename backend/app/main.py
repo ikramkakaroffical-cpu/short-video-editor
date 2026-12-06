@@ -20,7 +20,10 @@ from app.config import (
 from app.ffmpeg_check import FFMPEG_MISSING_MESSAGE, ffmpeg_available
 from app.key_store import KeyStore, mask_key
 from app.media import ACCEPTED_EXTENSIONS, MediaError, has_audio, kind_for, media_seconds
-from app.render import TRANSITIONS, Clip, check_plan, total_seconds
+from app.render import (
+    DEFAULT_MUSIC_LEVEL, MUSIC_LEVELS, TRANSITIONS, Clip, Music, check_music_level, check_plan,
+    total_seconds,
+)
 from app.text import MAX_TEXT_CHARS, MAX_TEXT_ITEMS, STYLES, TextItem, check_texts
 from app.uploads import Upload, UploadStore, clip_seconds
 from app.video_job import VideoJob, VideoMaker
@@ -58,6 +61,8 @@ class UploadList(BaseModel):
     text_styles: list[str]  # the ready text styles
     max_text_chars: int
     max_text_items: int
+    music_levels: list[str]  # how loud background music can be
+    default_music_level: str
 
 
 class NewOrder(BaseModel):
@@ -78,12 +83,20 @@ class CaptionPlan(BaseModel):
     lines: list[Caption]
 
 
+class MusicPlan(BaseModel):
+    """Background music: an uploaded music file, and how loud it is."""
+
+    id: str
+    volume: str = DEFAULT_MUSIC_LEVEL  # one of MUSIC_LEVELS
+
+
 class EditPlan(ClipPlan):
-    """What to make: the clips and transitions, any text to show on top, and any
-    captions. The chat will fill in the same plan later."""
+    """What to make: the clips and transitions, any text to show on top, any
+    captions, and any background music. The chat will fill in the same plan later."""
 
     texts: list[TextItem] = []
     captions: CaptionPlan | None = None
+    music: MusicPlan | None = None
 
 
 class MakeVideoRequest(EditPlan):
@@ -95,6 +108,9 @@ class MakeVideoRequest(EditPlan):
 BUSY_MESSAGE = "Your video is still being made. Please wait until it is finished."
 LISTENING_MESSAGE = "The app is still finding the words. Please wait until it is finished."
 CLIP_MISSING_MESSAGE = "One of the clips was not found. Please refresh the page and try again."
+MUSIC_MISSING_MESSAGE = (
+    "The music file was not found. Please refresh the page and choose the music again."
+)
 
 
 UNSUPPORTED_MESSAGE = (
@@ -200,6 +216,8 @@ def create_app(
             text_styles=list(STYLES),
             max_text_chars=MAX_TEXT_CHARS,
             max_text_items=MAX_TEXT_ITEMS,
+            music_levels=list(MUSIC_LEVELS),
+            default_music_level=DEFAULT_MUSIC_LEVEL,
         )
 
     @app.get("/api/uploads")
@@ -265,19 +283,24 @@ def create_app(
             raise HTTPException(404, "No preview for this file.")
         return FileResponse(path, media_type="image/jpeg")
 
+    def find_upload(upload_id: str, kinds: set[str], missing_message: str) -> tuple[Upload, Path]:
+        """The upload and its file on disk, if it exists and is one of `kinds`.
+        Otherwise raises HTTPException(400, missing_message)."""
+        upload = next((u for u in uploads.list() if u.id == upload_id), None)
+        path = uploads.media_path(upload_id)
+        if upload is None or upload.kind not in kinds or path is None:
+            raise HTTPException(400, missing_message)
+        return upload, path
+
     def load_clips(plan: ClipPlan) -> list[Clip]:
         """Check the plan and look up each clip on disk. Raises HTTPException if it's wrong."""
         try:
             check_plan(len(plan.clips), plan.transitions)
         except ValueError as error:
             raise HTTPException(400, str(error)) from None
-        known = {u.id: u for u in uploads.list()}
         clips = []
         for upload_id in plan.clips:
-            upload = known.get(upload_id)
-            path = uploads.media_path(upload_id)
-            if upload is None or upload.kind == "music" or path is None:
-                raise HTTPException(400, CLIP_MISSING_MESSAGE)
+            upload, path = find_upload(upload_id, {"video", "picture"}, CLIP_MISSING_MESSAGE)
             clips.append(Clip(
                 path=path,
                 kind=upload.kind,
@@ -285,6 +308,17 @@ def create_app(
                 has_audio=upload.kind == "video" and has_audio(path),
             ))
         return clips
+
+    def load_music(choice: MusicPlan | None) -> Music | None:
+        """Check the music choice and find the file. Raises HTTPException if it's wrong."""
+        if choice is None:
+            return None
+        try:
+            check_music_level(choice.volume)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
+        _, path = find_upload(choice.id, {"music"}, MUSIC_MISSING_MESSAGE)
+        return Music(path=path, level=choice.volume)
 
     @app.get("/api/video")
     def video_status() -> VideoJob:
@@ -294,6 +328,7 @@ def create_app(
     def make_video(body: MakeVideoRequest) -> VideoJob:
         with job_lock:  # so a file can't be deleted between checking and starting
             clips = load_clips(body)
+            music = load_music(body.music)
             seconds = total_seconds(clips, body.transitions)
             try:
                 texts = check_texts(body.texts, seconds)
@@ -306,7 +341,7 @@ def create_app(
                     ]
             except ValueError as error:
                 raise HTTPException(400, str(error)) from None
-            if not maker.start(clips, body.transitions, body.local_time, texts):
+            if not maker.start(clips, body.transitions, body.local_time, texts, music):
                 raise HTTPException(409, BUSY_MESSAGE)
         return maker.status()
 

@@ -77,6 +77,8 @@ export type UploadList = {
   text_styles: string[]; // the ready text styles
   max_text_chars: number;
   max_text_items: number;
+  music_levels: string[]; // how loud background music can be
+  default_music_level: string;
 };
 
 export async function reorderUploads(ids: string[]): Promise<UploadList> {
@@ -107,11 +109,15 @@ export type CaptionLine = { text: string; start: number; end: number };
 // Clip and picture ids in order, and one transition for each join between two.
 export type ClipPlan = { clips: string[]; transitions: string[] };
 
-// What to make: the clips, any text on top, and any captions (found, then
-// corrected by the user) in one style.
+// Background music: an uploaded music file and how loud it is.
+export type MusicChoice = { id: string; volume: string };
+
+// What to make: the clips, any text on top, any captions (found, then
+// corrected by the user) in one style, and any background music.
 export type EditPlan = ClipPlan & {
   texts: TextItem[];
   captions?: { style: string; lines: CaptionLine[] };
+  music?: MusicChoice;
 };
 
 export type CaptionJob = {

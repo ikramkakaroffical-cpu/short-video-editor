@@ -1,12 +1,52 @@
-"""Shared test files: tiny real media made with FFmpeg once per test run."""
+"""Shared test helpers: tiny real media made with FFmpeg once per test run, and
+helpers to run the real app in tests without touching the real data/ folder."""
 
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
+
+from app import main
+from app.key_store import KeyStore
+from app.uploads import UploadStore
+from app.video_job import VideoMaker
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+# Job states that mean "still working" (video and caption jobs).
+BUSY_STATES = ("running", "preparing", "listening")
+
+
+def make_test_app(tmp_path: Path, **parts) -> TestClient:
+    """The real app, with every store and job in tmp_path. Pass e.g.
+    video_maker=... or caption_finder=... to use your own. Use it in a `with`."""
+    parts.setdefault("key_store", KeyStore(tmp_path / "api_key.json"))
+    parts.setdefault("upload_store", UploadStore(tmp_path / "uploads"))
+    parts.setdefault("video_maker", VideoMaker(tmp_path / "outputs"))
+    parts.setdefault("frontend_dir", tmp_path / "no-frontend")
+    return TestClient(main.create_app(**parts))
+
+
+def upload(client: TestClient, path: Path, name: str | None = None) -> str:
+    """Upload a file through the API and return its id (the upload must succeed)."""
+    with open(path, "rb") as f:
+        response = client.post("/api/uploads", files={"file": (name or path.name, f)})
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def wait_for(client: TestClient, address: str, seconds: float = 120) -> dict:
+    """Ask `address` (/api/video or /api/captions) until the job stops working."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        job = client.get(address).json()
+        if job["state"] not in BUSY_STATES:
+            return job
+        time.sleep(0.2)
+    raise AssertionError(f"{address} took too long")
 
 needs_ffmpeg = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -61,6 +101,10 @@ def media(tmp_path_factory):
     _ffmpeg("-f", "lavfi", "-i", "color=c=gray:size=160x284:rate=10",
             "-i", str(FIXTURES / "speech.wav"), "-shortest",
             "-pix_fmt", "yuv420p", "-c:a", "aac", str(files["speech_clip"]))
+    # Background music: a 1.5 s tone at 1500 Hz (a different pitch from the
+    # clips' 330 Hz "voice", so the music can be measured on its own).
+    files["music_tone"] = folder / "music.wav"
+    _ffmpeg("-f", "lavfi", "-i", "sine=frequency=1500", "-t", "1.5", str(files["music_tone"]))
     files["tall_silent"] = folder / "tall.mp4"
     _ffmpeg("-f", "lavfi", "-i", "testsrc=size=180x320:rate=24", "-t", "1.5",
             "-pix_fmt", "yuv420p", str(files["tall_silent"]))

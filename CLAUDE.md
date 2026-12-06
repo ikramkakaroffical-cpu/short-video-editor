@@ -23,12 +23,12 @@ Done and merged into `main` (one PR each):
 | NOED-4 | Step 3: join clips (edit plan, transitions, video jobs) | #3 |
 | NOED-5 | Step 4: text (three ready styles) | #4 |
 | NOED-11 | Step 5: captions from the voice | #5 |
+| NOED-6 | Step 6: music (ducked under the voice) | #7 |
 
 Still to build, in Jira's order:
 
 | Jira | Step | What it asks |
 |---|---|---|
-| NOED-6 | Step 6: Music | A music track under the video, quieter than the voice (and cut to the video's length). |
 | NOED-7 | Step 7: Chat does the work | The user types what they want; the chat fills the edit plan (clips order, transitions, text, captions, music) and runs it. Also "add captions" in the chat starts the captions step. |
 | NOED-9 | Step 8: Watch and download | A player for the finished video and a save button (replaces today's "Open video" link). |
 | NOED-10 | Step 9: Share it | Public guide with both ways (Docker and without), how to add the key, upload, make the first video; a short demo. |
@@ -44,9 +44,10 @@ NOED-1 is the project summary, not a build step. There is no NOED-8.
 - **Make video bar** (`MakeVideoBar.tsx`, bottom of the uploads half), top to bottom:
   - **Text on video** (`TextItemsEditor.tsx`): "+ Add text" adds a row with the words (max 80 characters), style (Bold / Clean / Highlight), "from" and "to" seconds (empty from = 0, empty to = until the end) and Remove. Up to 10 rows.
   - **Captions from the voice** (`CaptionsEditor.tsx`): caption style (default Clean) and "Find the words". Shows the first-time download note, then "Listening to your video… 40%", then an editable list of captions with their times and "Heard: English". The user fixes words, removes or empties lines. No speech gives a clear message. If the clips or transition change afterwards, the captions are hidden with "Your clips changed — please find the words again" and not sent.
+  - **Music** (`MusicPicker.tsx`): a menu with "No music" (default) and each uploaded music file; once a song is picked, a Quiet / Medium / Loud menu (default Medium, from the backend). Without any music uploaded it says how to add some. If the chosen song is deleted, there is no music.
   - **Between clips** transition menu (default Fade) and **Make video**. Shows "Making your video… 42%", then "Your video is ready" with an "Open video" link (new tab). The proper player and save button are NOED-9.
   - While a video is being made or the words are being found: Make video, Delete and the arrows are off. After a page refresh, only work still in progress is picked up again.
-  - Text rows and caption rows live in the page only (not saved after a refresh). NOED-7's chat will fill the same items.
+  - Text rows, caption rows and the music choice live in the page only (not saved after a refresh). NOED-7's chat will fill the same items.
 
 ### How the video is made (backend)
 
@@ -55,6 +56,7 @@ NOED-1 is the project summary, not a build step. There is no NOED-8.
   - `transitions`: one per join, each one of `none`, `fade`, `dissolve`, `slideleft`, `wipeleft` (`check_plan`)
   - `texts`: `[{text, style, start, end}]` (`check_texts`)
   - `captions`: `{style, lines: [{text, start, end}]}` (`check_captions`); drawn like text items
+  - `music`: `{id, volume}` (`MusicPlan`, checked by `load_music`): `id` must be an uploaded music file; `volume` is `quiet`, `medium` or `loud` (`MUSIC_LEVELS`, default `medium`); leave it out for no music
 - **Joining** (`render.py`, `_join`): one FFmpeg run. Each clip is scaled to fit 1080x1920 and padded with black (never stretched), set to 30 fps, held on its last frame if short, and cut to its stored length. Pictures are looped for 3 s. Clips without sound get silence (`anullsrc`). Joins use `xfade` + `acrossfade` (0.5 s, never more than half the shorter clip), or `concat` for "none" (followed by `settb=1/30` so a later xfade accepts it). The whole output is capped with `-t`, so a file that lies about its length can't make the video longer. Output: H.264 (`libx264 -preset veryfast -crf 20`), AAC 160k 48 kHz stereo, `+faststart`.
 - **FFmpeg runs in a temporary folder** holding the font, the text files and the filter graph. The graph is passed with `-filter_complex_script graph.txt`, because many captions can make it longer than Windows allows for a command (about 32,000 characters). This option works on FFmpeg 5.1 (Docker) and newer; the newer `-/filter_complex` does not exist in 5.1. FFmpeg's warnings go to a temporary file so a chatty FFmpeg can't freeze the app.
 - **Video jobs** (`video_job.py`, `VideoMaker`): one video at a time in a background thread. Written to `data/outputs/<name>.part`, then renamed to `video-YYYYMMDD-HHMMSS.mp4` (time sent by the user's browser, because Docker's clock is UTC; a number is added if the name exists). Any error ends the job as "failed" with a plain message (details only in the log). Half-made `.part` files are removed on start.
@@ -81,6 +83,14 @@ NOED-1 is the project summary, not a build step. There is no NOED-8.
 - **Grouping** (`group_words`): up to 3 words per caption; a new caption after a 0.6 s pause or a sentence end (. ? !). A caption stays up until the next one while speech continues, lingers 0.3 s before a pause, is shown at least 0.3 s, and never overlaps the next.
 - **Job** (`CaptionFinder`): states idle / preparing / listening / done / no_speech / failed. No speech -> "We couldn't hear any speech in your video, so no captions were added." and no captions. A failed first download says to check the internet. The job returns the clip ids and transitions it listened to, so the page can tell (even after a refresh) when the captions no longer fit.
 
+### Music decisions (`render.py`, `_music_filters`)
+
+- Mixed in the same single FFmpeg run, after the joins. The music is the last input with `-stream_loop -1`, so a song shorter than the video repeats.
+- It is turned down to its level (gain: Quiet 0.12, Medium 0.22, Loud 0.35), cut to the video's length (`atrim`), and faded out over the last 2 s (never more than half the video). No fade-in.
+- **Ducking:** the clips' sound is split (`asplit`) and used as the trigger for `sidechaincompress` (threshold 0.03, ratio 8, attack 20 ms, release 300 ms), so the music dips while someone talks and comes back in the pauses. Measured on real speech: about 5 dB quieter while talking.
+- The ducked music is mixed under the clips' sound with `amix=normalize=0`, so the clips' sound stays at full volume. Checked: even a full-scale voice plus Loud music peaks at about −2.5 dB (no clipping), because the music ducks when the voice is loudest. MP3s with cover art work (only the sound is used).
+- Captions still listen to the clips' sound only (`render_audio` has no music), so music never confuses the speech model.
+
 ### Uploads, rules and limits
 
 - **Accepted:** video MP4, MOV, WEBM, MKV; pictures JPG, JPEG, PNG, WEBP; music MP3, WAV, M4A (list in `media.py`). The page gets all limits from `GET /api/uploads` and checks early; the backend checks everything again.
@@ -97,32 +107,34 @@ NOED-1 is the project summary, not a build step. There is no NOED-8.
 |---|---|
 | `GET /api/status` | ffmpeg_found, ffmpeg_message, has_key, key_hint |
 | `POST /api/key`, `DELETE /api/key` | Save (after checking with Anthropic) or remove the key |
-| `GET /api/uploads` | files, clip_seconds, max_clip_seconds, accepted_extensions, max_upload_bytes, transitions, text_styles, max_text_chars, max_text_items |
+| `GET /api/uploads` | files, clip_seconds, max_clip_seconds, accepted_extensions, max_upload_bytes, transitions, text_styles, max_text_chars, max_text_items, music_levels, default_music_level |
 | `POST /api/uploads` | One file per request, form field `file` |
 | `PUT /api/uploads/order` | `{ids}`, must list every upload once |
 | `DELETE /api/uploads/{id}` | 409 while a video is being made or the words are being found |
 | `GET /api/uploads/{id}/thumbnail` | The preview picture |
 | `POST /api/captions`, `GET /api/captions` | Find the words for `{clips, transitions}` (202, or 409 if busy); job: state, progress, message, language, captions, clips, transitions |
-| `POST /api/video`, `GET /api/video` | Make a video from the edit plan plus `local_time?` (202, or 409 if busy); job: state idle/running/done/failed, progress, video, message |
+| `POST /api/video`, `GET /api/video` | Make a video from the edit plan (clips, transitions, texts, captions, music) plus `local_time?` (202, 400 for a bad plan, or 409 if busy); job: state idle/running/done/failed, progress, video, message |
 | `GET /api/videos/{name}` | The finished MP4 (only names this app creates) |
 
 The built frontend (`frontend/out/`) is served at `/`.
 
 ### Files
 
-- **Backend** (`backend/app/`): `config.py` (paths and limits), `key_store.py`, `key_check.py`, `ffmpeg_check.py`, `media.py` (kinds, ffprobe lengths, sound check, thumbnails), `uploads.py` (`UploadStore`, order), `render.py` (edit plan to FFmpeg command, video and sound-only), `text.py` (styles, checks, line breaks, drawtext filters; uses Pillow), `fonts/`, `jobs.py` (`JobRunner`), `video_job.py` (`VideoMaker`), `captions.py` (speech model, listening, grouping, caption checks), `caption_job.py` (`CaptionFinder`), `main.py` (`create_app()` factory: tests pass their own stores and jobs so they never touch the real `data/`).
-- **Frontend:** one Next.js 16 page (`frontend/app/page.tsx`, static export) with components in `frontend/app/components/`. All backend calls go through `frontend/lib/api.ts` (uploads use XMLHttpRequest for progress). `frontend/lib/format.ts` formats lengths and sizes. `frontend/AGENTS.md` (from Next.js) says to read the docs in `node_modules/next/dist/docs/` before writing Next.js code, because this version differs from older ones.
+- **Backend** (`backend/app/`): `config.py` (paths and limits), `key_store.py`, `key_check.py`, `ffmpeg_check.py`, `media.py` (kinds, ffprobe lengths, sound check, thumbnails), `uploads.py` (`UploadStore`, order), `render.py` (edit plan to FFmpeg command, video and sound-only, music mix), `text.py` (styles, checks, line breaks, drawtext filters; uses Pillow), `fonts/`, `jobs.py` (`JobRunner`), `video_job.py` (`VideoMaker`), `captions.py` (speech model, listening, grouping, caption checks), `caption_job.py` (`CaptionFinder`), `main.py` (`create_app()` factory: tests pass their own stores and jobs so they never touch the real `data/`).
+- **Frontend:** one Next.js 16 page (`frontend/app/page.tsx`, static export) with components in `frontend/app/components/`. All backend calls go through `frontend/lib/api.ts` (uploads use XMLHttpRequest for progress). `frontend/lib/format.ts` formats lengths and sizes. The Make video bar is built from `TextItemsEditor.tsx`, `CaptionsEditor.tsx` and `MusicPicker.tsx`. `frontend/AGENTS.md` (from Next.js) says to read the docs in `node_modules/next/dist/docs/` before writing Next.js code, because this version differs from older ones.
 - **Main packages:** backend `fastapi`, `uvicorn`, `anthropic`, `python-multipart`, `pillow`, `faster-whisper`, `numpy` (Python 3.13, uv); frontend `next`, `react`, and for tests `vitest`, `@testing-library/react`, `jsdom`.
 
 ### Tests
 
-- **Backend:** `cd backend && uv run pytest` (208 tests). Add `-m "not live"` to skip the slow ones that use the internet or the real speech model.
+- **Backend:** `cd backend && uv run pytest` (224 tests). Add `-m "not live"` to skip the slow ones that use the internet or the real speech model.
   - `live` tests call the real Anthropic API (the `.env` key) and the real speech model (downloads the model the first time).
   - `tests/conftest.py` makes tiny real media with FFmpeg (clips with and without sound, wide and tall, a black picture, fakes).
   - `test_render.py` makes real 1080x1920 videos for every transition and checks size, fps, codecs and length.
   - `test_text.py` renders each text style on a black picture and checks pixel colours in the right place and time.
   - `test_captions.py` and `test_caption_api.py` cover grouping, checks, the joined sound, 400 captions in one video, and the real model on `tests/fixtures/speech.wav` — a Windows text-to-speech voice saying "Hello everyone. Welcome to my channel. Today we are going to the beach."
-- **Frontend:** `cd frontend && npm test` (50 tests, Vitest + Testing Library; a fake XMLHttpRequest drives upload progress; a pretend backend answers fetch). Also run `npm run lint` and `npm run build` (the build does the TypeScript check).
+  - `test_music.py` checks the music command, then measures real videos by the music's pitch (a 1500 Hz tone under a 330 Hz "voice"): audible, Loud louder than Quiet, quieter while the voice plays (ducking), still playing after the song ended (looping), quieter at the very end (fade-out), and the API checks.
+  - Shared helpers in `tests/conftest.py`: `make_test_app(tmp_path, ...)` (the real app with every store in tmp_path), `upload(client, path)`, `wait_for(client, address)`.
+- **Frontend:** `cd frontend && npm test` (54 tests, Vitest + Testing Library; a fake XMLHttpRequest drives upload progress; a pretend backend answers fetch). Also run `npm run lint` and `npm run build` (the build does the TypeScript check).
 
 ### Scripts
 
@@ -159,7 +171,7 @@ When writing code to make calls to LLMs, use your llm-call skill to call the `cl
 You should use Structured Outputs so that the chat reply can be turned into an edit plan: the order of clips, the transition between each pair, the text items with their style and timing, and the music track.
 The AI never runs FFmpeg itself. It only returns the edit plan. The backend checks the plan and runs it.
 
-Note: the llm-call skill's example code uses `claude-opus-5-5`; for this project use `claude-sonnet-5-5` as stated above. The edit plan the chat must fill already exists (`EditPlan` in `main.py`, described under "How the video is made"); music still needs to be added to it (NOED-6).
+Note: the llm-call skill's example code uses `claude-opus-5-5`; for this project use `claude-sonnet-5-5` as stated above. The edit plan the chat must fill already exists, including music (`EditPlan` in `main.py`, described under "How the video is made"). The chat should send exactly that plan to the same checks; for captions it should start "Find the words" (`POST /api/captions`) and let the user correct them first.
 
 The user enters their own Claude API key on the first screen. Save it in the data/ folder on their PC. Never commit it and never log it.
 For development there is a CLAUDE_API_KEY in the .env file in the project root.
