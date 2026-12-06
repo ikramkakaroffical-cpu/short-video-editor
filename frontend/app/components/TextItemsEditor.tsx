@@ -9,7 +9,7 @@ export type TextRow = { key: number; text: string; style: string; from: string; 
 
 // Friendly names for the backend's text styles (keep in step with
 // TEXT_STYLES in backend/app/text.py; a new one shows its raw name).
-const STYLE_LABELS: Record<string, string> = {
+export const STYLE_LABELS: Record<string, string> = {
   bold: "Bold (big, centre)",
   clean: "Clean (dark bar, bottom)",
   highlight: "Highlight (yellow box, top)",

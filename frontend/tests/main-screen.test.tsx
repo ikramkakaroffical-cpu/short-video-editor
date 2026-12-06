@@ -62,15 +62,37 @@ const TRANSITIONS = ["none", "fade", "dissolve", "slideleft", "wipeleft"];
 type Job = { state: string; progress: number; video: string | null; message: string | null };
 const IDLE: Job = { state: "idle", progress: 0, video: null, message: null };
 
-// A pretend backend for the list, order, delete and video calls.
-// `jobs` are the answers to "how far is the video?", given one after another.
+type CaptionJobAnswer = {
+  state: string;
+  progress: number;
+  message: string | null;
+  language: string | null;
+  captions: { text: string; start: number; end: number }[];
+  clips: string[];
+  transitions: string[];
+};
+const CAPTIONS_IDLE: CaptionJobAnswer = {
+  state: "idle", progress: 0, message: null, language: null, captions: [],
+  clips: [], transitions: [],
+};
+
+// A pretend backend for the list, order, delete, video and captions calls.
+// `jobs` / `captionJobs` are the answers to "how is it going?", one after another.
 function fakeBackend(
   initial: UploadedFile[],
-  options: { deleteFails?: boolean; jobs?: Job[]; maxTextItems?: number } = {}
+  options: {
+    deleteFails?: boolean;
+    jobs?: Job[];
+    captionJobs?: CaptionJobAnswer[];
+    findFails?: boolean;
+    maxTextItems?: number;
+  } = {}
 ) {
   const files = [...initial];
   const jobs = [...(options.jobs ?? [])];
+  const captionJobs = [...(options.captionJobs ?? [])];
   let job = IDLE;
+  let captionJob = CAPTIONS_IDLE;
   const listing = () => {
     const clip_seconds = files.filter((f) => f.kind !== "music").reduce((t, f) => t + f.seconds, 0);
     return json({
@@ -100,6 +122,18 @@ function fakeBackend(
     if (url === "/api/video" && method === "POST") {
       job = { ...IDLE, state: "running" };
       return json(job, 202);
+    }
+    if (url === "/api/captions" && method === "GET") {
+      if (captionJobs.length) captionJob = captionJobs.shift()!;
+      return json(captionJob);
+    }
+    if (url === "/api/captions" && method === "POST") {
+      if (options.findFails) {
+        return json({ detail: "One of the clips was not found. Please refresh the page and try again." }, 400);
+      }
+      const body = JSON.parse(init!.body as string);
+      captionJob = { ...CAPTIONS_IDLE, state: "preparing", clips: body.clips, transitions: body.transitions };
+      return json(captionJob, 202);
     }
     if (url.startsWith("/api/uploads/") && method === "DELETE") {
       if (options.deleteFails) {
@@ -189,7 +223,9 @@ describe("make video bar", () => {
       local_time: expect.stringMatching(/^\d{8}-\d{6}$/), // names the video by the user's clock
     });
     expect(screen.getByRole("button", { name: "Make video" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Delete beach.mp4" })).toBeDisabled();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Delete beach.mp4" })).toBeDisabled()
+    );
 
     expect(await screen.findByText("Making your video… 40%", {}, { timeout: 3000 })).toBeInTheDocument();
     const link = await screen.findByRole("link", { name: "Open video" }, { timeout: 3000 });
@@ -297,6 +333,138 @@ describe("text on video", () => {
     render(<UploadPanel />);
     await userEvent.click(await screen.findByRole("button", { name: "+ Add text" }));
     expect(screen.getByLabelText("Text 1")).toHaveAttribute("maxLength", "80");
+  });
+});
+
+describe("captions from the voice", () => {
+  const SPEECH = { ...CLIP, id: "ffffffffffff", name: "talk.mp4" };
+  const FOUND: CaptionJobAnswer = {
+    state: "done", progress: 1, message: null, language: "en",
+    captions: [
+      { text: "Hello everyone.", start: 0, end: 1.4 },
+      { text: "Welcom to my", start: 1.6, end: 2.6 },
+    ],
+    clips: ["ffffffffffff"], transitions: [],
+  };
+  const DOWNLOADING: CaptionJobAnswer = {
+    ...CAPTIONS_IDLE, state: "preparing",
+    message: "Downloading the speech model (about 145 MB). This happens only the first time, please wait…",
+  };
+  const LISTENING: CaptionJobAnswer = { ...CAPTIONS_IDLE, state: "listening", progress: 0.5 };
+
+  function postedTo(fetchMock: ReturnType<typeof vi.fn>, address: string) {
+    const call = fetchMock.mock.calls.find(
+      ([url, init]) => url === address && (init as RequestInit)?.method === "POST"
+    )!;
+    return JSON.parse((call[1] as RequestInit).body as string);
+  }
+
+  it("finds the words: download note, listening progress, then an editable list", async () => {
+    const { fetchMock } = fakeBackend([SPEECH], {
+      captionJobs: [CAPTIONS_IDLE, DOWNLOADING, LISTENING, FOUND],
+    });
+    render(<UploadPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
+    expect(postedTo(fetchMock, "/api/captions")).toEqual({ clips: ["ffffffffffff"], transitions: [] });
+
+    expect(await screen.findByText(/Downloading the speech model/, {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("Listening to your video… 50%", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByLabelText("Caption 1", {}, { timeout: 3000 })).toHaveValue("Hello everyone.");
+    expect(screen.getByText(/Heard: English/)).toBeInTheDocument();
+    expect(screen.getByText("0:02–0:03")).toBeInTheDocument();
+  });
+
+  it("sends the corrected captions with the video, in the chosen style", async () => {
+    const { fetchMock } = fakeBackend([SPEECH], { captionJobs: [CAPTIONS_IDLE, FOUND] });
+    render(<UploadPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
+    const second = await screen.findByLabelText("Caption 2", {}, { timeout: 3000 });
+    await userEvent.clear(second);
+    await userEvent.type(second, "Welcome to my");
+    await userEvent.selectOptions(screen.getByLabelText("Caption style"), "highlight");
+    await userEvent.click(screen.getByRole("button", { name: "Make video" }));
+
+    expect(postedTo(fetchMock, "/api/video").captions).toEqual({
+      style: "highlight",
+      lines: [
+        { text: "Hello everyone.", start: 0, end: 1.4 },
+        { text: "Welcome to my", start: 1.6, end: 2.6 },
+      ],
+    });
+  });
+
+  it("removes a caption", async () => {
+    const { fetchMock } = fakeBackend([SPEECH], { captionJobs: [CAPTIONS_IDLE, FOUND] });
+    render(<UploadPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Remove caption 1" }, { timeout: 3000 }));
+    await userEvent.click(screen.getByRole("button", { name: "Make video" }));
+    expect(postedTo(fetchMock, "/api/video").captions.lines).toEqual([
+      { text: "Welcom to my", start: 1.6, end: 2.6 },
+    ]);
+  });
+
+  it("says clearly when there is no speech", async () => {
+    fakeBackend([CLIP], {
+      captionJobs: [CAPTIONS_IDLE, {
+        ...CAPTIONS_IDLE, state: "no_speech", progress: 1,
+        message: "We couldn't hear any speech in your video, so no captions were added.",
+      }],
+    });
+    render(<UploadPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
+    expect(await screen.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(
+      "couldn't hear any speech"
+    );
+  });
+
+  it("sets captions aside when the clips change, and doesn't send them", async () => {
+    const TWO_FOUND = { ...FOUND, clips: ["ffffffffffff", "aaaaaaaaaaaa"], transitions: ["fade"] };
+    const { fetchMock } = fakeBackend([SPEECH, CLIP], { captionJobs: [CAPTIONS_IDLE, TWO_FOUND] });
+    render(<UploadPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
+    await screen.findByLabelText("Caption 1", {}, { timeout: 3000 });
+    await userEvent.selectOptions(screen.getByLabelText("Between clips"), "dissolve");
+
+    expect(screen.getByText(/Your clips changed — please find the words again/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Caption 1")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Make video" }));
+    expect(postedTo(fetchMock, "/api/video").captions).toBeUndefined();
+  });
+
+  it("still notices changed clips after a page refresh in the middle of listening", async () => {
+    const TWO_FOUND = { ...FOUND, clips: ["ffffffffffff", "aaaaaaaaaaaa"], transitions: ["fade"] };
+    const STILL_LISTENING = { ...TWO_FOUND, state: "listening", progress: 0.5, captions: [] };
+    fakeBackend([SPEECH, CLIP], { captionJobs: [STILL_LISTENING, TWO_FOUND] });
+    render(<UploadPanel />); // as if the page was just refreshed
+    await screen.findByLabelText("Caption 1", {}, { timeout: 3000 });
+    await userEvent.selectOptions(screen.getByLabelText("Between clips"), "wipeleft");
+    expect(screen.getByText(/Your clips changed/)).toBeInTheDocument();
+  });
+
+  it("keeps the user's corrections if searching again is refused", async () => {
+    const options = { captionJobs: [CAPTIONS_IDLE, FOUND], findFails: false };
+    fakeBackend([SPEECH], options);
+    render(<UploadPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
+    const second = await screen.findByLabelText("Caption 2", {}, { timeout: 3000 });
+    await userEvent.clear(second);
+    await userEvent.type(second, "Welcome to my");
+
+    options.findFails = true; // e.g. a clip went missing
+    await userEvent.click(screen.getByRole("button", { name: "Find the words again" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("refresh the page");
+    expect(screen.getByLabelText("Caption 2")).toHaveValue("Welcome to my");
+  });
+
+  it("can't make the video or delete files while listening", async () => {
+    fakeBackend([SPEECH], { captionJobs: [CAPTIONS_IDLE, LISTENING, LISTENING, LISTENING] });
+    render(<UploadPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
+    expect(screen.getByRole("button", { name: "Make video" })).toBeDisabled();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Delete talk.mp4" })).toBeDisabled()
+    );
   });
 });
 

@@ -128,7 +128,7 @@ def layout(text: str, style: Style) -> tuple[int, list[str]]:
 
 # --- checking ---
 
-def _tidy(text: str) -> str:
+def tidy(text: str) -> str:
     """Remove invisible and control characters (which would draw nothing, or
     an empty box), and turn line breaks and extra spaces into single spaces."""
     visible = "".join(ch for ch in text if not unicodedata.category(ch).startswith("C"))
@@ -142,7 +142,7 @@ def check_texts(items: list[TextItem], video_seconds: float) -> list[TextItem]:
         raise ValueError(f"You can add up to {MAX_TEXT_ITEMS} texts.")
     cleaned = []
     for item in items:
-        words = _tidy(item.text)
+        words = tidy(item.text)
         if not words:
             raise ValueError("A text is empty. Please type some words or remove it.")
         if len(words) > MAX_TEXT_CHARS:

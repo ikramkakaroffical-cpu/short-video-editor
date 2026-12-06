@@ -14,6 +14,9 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", PROJECT_ROOT / "data"))
 KEY_FILE = DATA_DIR / "api_key.json"
 UPLOADS_DIR = DATA_DIR / "uploads"
 OUTPUTS_DIR = DATA_DIR / "outputs"
+# The speech model for captions is downloaded here the first time (inside
+# data/, so with Docker it is kept after a restart instead of downloaded again).
+MODELS_DIR = DATA_DIR / "models"
 
 # Upload limits. Clips and pictures together may not go over MAX_CLIP_SECONDS
 # (the finished video is meant to be about one minute). Music does not count.

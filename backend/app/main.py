@@ -12,6 +12,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app import key_check
+from app.caption_job import CaptionFinder, CaptionJob
+from app.captions import Caption, check_captions
 from app.config import (
     FRONTEND_DIR, KEY_FILE, MAX_CLIP_SECONDS, MAX_UPLOAD_BYTES, OUTPUTS_DIR, UPLOADS_DIR,
 )
@@ -62,14 +64,26 @@ class NewOrder(BaseModel):
     ids: list[str]
 
 
-class EditPlan(BaseModel):
-    """What to make: clip and picture ids in order, one transition for each
-    join between two of them, and any text to show on top. The chat will fill
-    in the same plan later."""
+class ClipPlan(BaseModel):
+    """Clip and picture ids in order, and one transition for each join between two."""
 
     clips: list[str]
     transitions: list[str]
+
+
+class CaptionPlan(BaseModel):
+    """Captions from the voice (as found, then corrected by the user), and their style."""
+
+    style: str
+    lines: list[Caption]
+
+
+class EditPlan(ClipPlan):
+    """What to make: the clips and transitions, any text to show on top, and any
+    captions. The chat will fill in the same plan later."""
+
     texts: list[TextItem] = []
+    captions: CaptionPlan | None = None
 
 
 class MakeVideoRequest(EditPlan):
@@ -79,6 +93,7 @@ class MakeVideoRequest(EditPlan):
 
 
 BUSY_MESSAGE = "Your video is still being made. Please wait until it is finished."
+LISTENING_MESSAGE = "The app is still finding the words. Please wait until it is finished."
 CLIP_MISSING_MESSAGE = "One of the clips was not found. Please refresh the page and try again."
 
 
@@ -106,11 +121,13 @@ def create_app(
     key_store: KeyStore | None = None,
     upload_store: UploadStore | None = None,
     video_maker: VideoMaker | None = None,
+    caption_finder: CaptionFinder | None = None,
     frontend_dir: Path = FRONTEND_DIR,
 ) -> FastAPI:
     store = key_store or KeyStore(KEY_FILE)
     uploads = upload_store or UploadStore(UPLOADS_DIR)
     maker = video_maker or VideoMaker(OUTPUTS_DIR)
+    finder = caption_finder or CaptionFinder()
     # Only one upload is checked and saved at a time, so two at once can't
     # both slip under the length limit.
     upload_lock = threading.Lock()
@@ -232,9 +249,11 @@ def create_app(
     @app.delete("/api/uploads/{upload_id}", status_code=204)
     def delete_upload(upload_id: str) -> Response:
         with job_lock:
+            # The file may be in use by FFmpeg (on Windows it can't be deleted then).
             if maker.is_running():
-                # The file may be in use by FFmpeg (on Windows it can't be deleted then).
                 raise HTTPException(409, BUSY_MESSAGE)
+            if finder.is_running():
+                raise HTTPException(409, LISTENING_MESSAGE)
             if not uploads.delete(upload_id):
                 raise HTTPException(404, "That file was not found. It may already be deleted.")
         return Response(status_code=204)
@@ -246,7 +265,7 @@ def create_app(
             raise HTTPException(404, "No preview for this file.")
         return FileResponse(path, media_type="image/jpeg")
 
-    def load_clips(plan: EditPlan) -> list[Clip]:
+    def load_clips(plan: ClipPlan) -> list[Clip]:
         """Check the plan and look up each clip on disk. Raises HTTPException if it's wrong."""
         try:
             check_plan(len(plan.clips), plan.transitions)
@@ -275,13 +294,33 @@ def create_app(
     def make_video(body: MakeVideoRequest) -> VideoJob:
         with job_lock:  # so a file can't be deleted between checking and starting
             clips = load_clips(body)
+            seconds = total_seconds(clips, body.transitions)
             try:
-                texts = check_texts(body.texts, total_seconds(clips, body.transitions))
+                texts = check_texts(body.texts, seconds)
+                if body.captions:
+                    lines = check_captions(body.captions.lines, body.captions.style, seconds)
+                    # Captions are drawn like text items, in the chosen style.
+                    texts += [
+                        TextItem(text=c.text, style=body.captions.style, start=c.start, end=c.end)
+                        for c in lines
+                    ]
             except ValueError as error:
                 raise HTTPException(400, str(error)) from None
             if not maker.start(clips, body.transitions, body.local_time, texts):
                 raise HTTPException(409, BUSY_MESSAGE)
         return maker.status()
+
+    @app.get("/api/captions")
+    def caption_status() -> CaptionJob:
+        return finder.status()
+
+    @app.post("/api/captions", status_code=202)
+    def find_captions(body: ClipPlan) -> CaptionJob:
+        with job_lock:  # so a file can't be deleted between checking and starting
+            clips = load_clips(body)
+            if not finder.start(body.clips, clips, body.transitions):
+                raise HTTPException(409, LISTENING_MESSAGE)
+        return finder.status()
 
     @app.get("/api/videos/{name}")
     def get_video(name: str) -> FileResponse:

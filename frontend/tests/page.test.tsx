@@ -34,6 +34,9 @@ function fakeBackend(initial: Status, reject?: { status: number; detail: string 
       });
     }
     if (url === "/api/video") return json({ state: "idle", progress: 0, video: null, message: null });
+    if (url === "/api/captions") {
+      return json({ state: "idle", progress: 0, message: null, language: null, captions: [] });
+    }
     if (url === "/api/key" && method === "POST") {
       if (reject) return json({ detail: reject.detail }, reject.status);
       const key: string = JSON.parse(init!.body as string).key.trim();

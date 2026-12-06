@@ -1,18 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
+  clipsKey,
+  findCaptions,
+  getCaptionJob,
   getVideoJob,
+  isListening,
   startVideo,
   videoUrl,
+  type CaptionJob,
   type UploadList,
   type UploadedFile,
   type VideoJob,
 } from "@/lib/api";
+import { usePolling } from "@/lib/usePolling";
+import CaptionsEditor, { toCaptionRows, type CaptionRow } from "./CaptionsEditor";
 import TextItemsEditor, { toTextItems, type TextRow } from "./TextItemsEditor";
 
 // Joins the clips and pictures in list order, with one transition style for
-// every join. (Later the chat will choose a style for each join itself.)
+// every join, plus any text and captions. (Later the chat will do this itself.)
 
 // Friendly names for the styles the backend offers (keep in step with
 // TRANSITIONS in backend/app/render.py; a new one shows its raw name).
@@ -23,13 +30,6 @@ const LABELS: Record<string, string> = {
   slideleft: "Slide left",
   wipeleft: "Wipe left",
 };
-
-// Asks the backend how far the video has got.
-function checkJob(onJob: (job: VideoJob) => void, onError: (message: string) => void) {
-  getVideoJob()
-    .then(onJob)
-    .catch((e: Error) => onError(e.message));
-}
 
 type Props = {
   clips: UploadedFile[]; // clips and pictures, in order (no music)
@@ -42,39 +42,69 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
   const [textRows, setTextRows] = useState<TextRow[]>([]);
   const [job, setJob] = useState<VideoJob | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const running = job?.state === "running";
+  const [captionJob, setCaptionJob] = useState<CaptionJob | null>(null);
+  const [captionRows, setCaptionRows] = useState<CaptionRow[]>([]);
+  const [captionStyle, setCaptionStyle] = useState("clean");
 
-  // After a page refresh, pick up a video that is still being made. (An older
-  // finished or failed one is not shown again: the files may have changed since.)
+  const running = job?.state === "running";
+  const listening = isListening(captionJob);
+  const plan = {
+    clips: clips.map((c) => c.id),
+    transitions: Array(Math.max(0, clips.length - 1)).fill(transition),
+  };
+  // Captions only fit the clips and transitions they were found for.
+  const captionsStale =
+    captionRows.length > 0 && captionJob !== null && clipsKey(captionJob) !== clipsKey(plan);
+
+  // After a page refresh, pick up work still in progress. (Older finished
+  // results are not shown again: the files may have changed since.)
   useEffect(() => {
-    checkJob((j) => {
-      if (j.state === "running") setJob(j);
-    }, setError);
+    getVideoJob()
+      .then((j) => j.state === "running" && setJob(j))
+      .catch((e: Error) => setError(e.message));
+    getCaptionJob()
+      .then((j) => isListening(j) && setCaptionJob(j))
+      .catch((e: Error) => setError(e.message));
   }, []);
 
-  // While a video is being made, ask how far it has got once a second.
   useEffect(() => {
-    onBusyChange(running);
-    if (!running) return;
-    const timer = setInterval(() => {
-      checkJob((j) => {
-        setJob(j);
-        setError(null); // the backend answered, so an older error no longer applies
-      }, setError);
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [running, onBusyChange]);
+    onBusyChange(running || listening);
+  }, [running, listening, onBusyChange]);
+
+  const onVideoAnswer = useCallback((j: VideoJob) => {
+    setJob(j);
+    setError(null); // the backend answered, so an older error no longer applies
+  }, []);
+  const onCaptionAnswer = useCallback((j: CaptionJob) => {
+    setCaptionJob(j);
+    setError(null);
+    if (j.state === "done") setCaptionRows(toCaptionRows(j.captions));
+  }, []);
+  usePolling(running, getVideoJob, onVideoAnswer, setError);
+  usePolling(listening, getCaptionJob, onCaptionAnswer, setError);
+
+  async function findWords() {
+    setError(null);
+    try {
+      const started = await findCaptions(plan);
+      setCaptionRows([]); // only now: a refused search keeps the user's corrections
+      setCaptionJob(started);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
 
   async function make() {
     setError(null);
     try {
-      setJob(
-        await startVideo({
-          clips: clips.map((c) => c.id),
-          transitions: Array(clips.length - 1).fill(transition),
-          texts: toTextItems(textRows),
-        })
-      );
+      const captions =
+        captionRows.length && !captionsStale
+          ? {
+              style: captionStyle,
+              lines: captionRows.map(({ text, start, end }) => ({ text, start, end })),
+            }
+          : undefined;
+      setJob(await startVideo({ ...plan, texts: toTextItems(textRows), captions }));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -88,6 +118,18 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
         styles={settings.text_styles}
         maxChars={settings.max_text_chars}
         maxItems={settings.max_text_items}
+        disabled={running}
+      />
+      <CaptionsEditor
+        job={captionJob}
+        rows={captionRows}
+        onRowsChange={setCaptionRows}
+        style={captionStyle}
+        onStyleChange={setCaptionStyle}
+        styles={settings.text_styles}
+        stale={captionsStale}
+        canFind={clips.length > 0}
+        onFind={findWords}
         disabled={running}
       />
       <div className="row-controls">
@@ -108,7 +150,7 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
           type="button"
           className="button"
           onClick={make}
-          disabled={running || clips.length === 0}
+          disabled={running || listening || clips.length === 0}
         >
           Make video
         </button>
