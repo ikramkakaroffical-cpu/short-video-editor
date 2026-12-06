@@ -4,7 +4,7 @@ Edit TikToks, Reels and YouTube Shorts by chatting with AI. Upload your clips an
 
 It runs on your own PC. You use your own Claude API key, which is saved only on your PC.
 
-> **Status:** the first page (adding your Claude API key) is built. Chat, uploads and video editing are coming next.
+> **Status:** adding your Claude API key and uploading your files are built. The chat box is there, but AI editing is coming next.
 
 You can run the app in **two ways**. Pick one.
 
@@ -106,11 +106,34 @@ Go to **http://localhost:8000** in your browser.
 
 To change or remove the key later, click **Change key** at the top of the main page.
 
+## Uploading your files
+
+The main page has two halves: **Chat** on the left and **Your files** on the right.
+
+1. Drag clips, pictures or music onto the right half, or click **Choose files**. You can pick several at once.
+2. Each file shows a progress bar while it uploads, then appears in the list with a preview, its length and its size.
+3. Click **Delete** next to a file to remove it.
+
+What you can upload:
+
+| Kind | File types | Notes |
+|---|---|---|
+| Video clips | MP4, MOV, WEBM, MKV | |
+| Pictures | JPG, PNG, WEBP | Each picture becomes 3 seconds of video |
+| Music | MP3, WAV, M4A | Doesn't count towards the length limit |
+
+- Each file can be up to **500 MB**.
+- Your clips and pictures together can be up to **1 minute 30 seconds**. The list shows how much you've used, for example "Clips: 0:47 of 1:30".
+
+Uploaded files are kept in `data/uploads/` and stay there when you stop and restart the app.
+
 ## If something goes wrong
 
 - **"FFmpeg is needed"**: FFmpeg isn't installed, or your terminal can't find it. Install it (see above), reopen the terminal and start the app again. With Docker this can't happen.
 - **"This key was not accepted"**: the key is wrong or was deleted. Copy it again from the Anthropic console.
 - **"Can't connect"**: the app isn't running. Start it with the start script.
+- **"Adding this would make your clips … long"**: you've reached the 1:30 limit. Delete a clip, or use a shorter one.
+- **"This file couldn't be read"**: the file is damaged, or isn't really the kind its name says (for example, a video renamed to `.png`).
 - **Port 8000 is busy**: another program is using it. Stop that program, or stop an old copy of this app with the stop script.
 
 ## For developers

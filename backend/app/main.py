@@ -2,18 +2,21 @@
 
 import logging
 import re
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Response
-from fastapi.responses import PlainTextResponse
+from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app import key_check
-from app.config import FRONTEND_DIR, KEY_FILE
+from app.config import FRONTEND_DIR, KEY_FILE, MAX_CLIP_SECONDS, MAX_UPLOAD_BYTES, UPLOADS_DIR
 from app.ffmpeg_check import FFMPEG_MISSING_MESSAGE, ffmpeg_available
 from app.key_store import KeyStore, mask_key
+from app.media import ACCEPTED_EXTENSIONS, MediaError, kind_for, media_seconds
+from app.uploads import Upload, UploadStore, clip_seconds
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -37,17 +40,66 @@ BAD_KEY_MESSAGE = (
 )
 
 
-def create_app(key_store: KeyStore | None = None, frontend_dir: Path = FRONTEND_DIR) -> FastAPI:
+class UploadList(BaseModel):
+    files: list[Upload]
+    clip_seconds: float  # clips + pictures so far (music does not count)
+    max_clip_seconds: float
+    # Sent so the page can warn about a wrong or too-big file before uploading.
+    accepted_extensions: list[str]
+    max_upload_bytes: int
+
+
+UNSUPPORTED_MESSAGE = (
+    "This kind of file isn't supported. Please use a video (MP4, MOV, WEBM, MKV), "
+    "a picture (JPG, PNG, WEBP) or music (MP3, WAV, M4A)."
+)
+UNREADABLE_MESSAGE = (
+    "This file couldn't be read. It may be damaged, or not really the kind of file "
+    "its name says."
+)
+
+
+def minutes(seconds: float) -> str:
+    """90.4 -> '1:30'"""
+    whole = int(round(seconds))
+    return f"{whole // 60}:{whole % 60:02d}"
+
+
+def too_big_message() -> str:
+    return f"This file is too big. The limit is {MAX_UPLOAD_BYTES // 2**20} MB."
+
+
+def create_app(
+    key_store: KeyStore | None = None,
+    upload_store: UploadStore | None = None,
+    frontend_dir: Path = FRONTEND_DIR,
+) -> FastAPI:
     store = key_store or KeyStore(KEY_FILE)
+    uploads = upload_store or UploadStore(UPLOADS_DIR)
+    # Only one upload is checked and saved at a time, so two at once can't
+    # both slip under the length limit.
+    upload_lock = threading.Lock()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.ffmpeg_found = ffmpeg_available()
         if not app.state.ffmpeg_found:
             logger.warning(FFMPEG_MISSING_MESSAGE)
+        uploads.remove_partial_files()
         yield
 
     app = FastAPI(title="Short Video Editor", lifespan=lifespan)
+
+    @app.middleware("http")
+    async def refuse_huge_uploads(request: Request, call_next):
+        # Look at the size the browser announces, and refuse a too-big upload
+        # before it is received, instead of after storing all of it.
+        if request.method == "POST" and request.url.path == "/api/uploads":
+            announced = request.headers.get("content-length", "")
+            margin = 1024 * 1024  # room for the form wrapping around the file
+            if announced.isdigit() and int(announced) > MAX_UPLOAD_BYTES + margin:
+                return JSONResponse({"detail": too_big_message()}, status_code=413)
+        return await call_next(request)
 
     def current_status() -> Status:
         key = store.load()
@@ -80,6 +132,63 @@ def create_app(key_store: KeyStore | None = None, frontend_dir: Path = FRONTEND_
     def delete_key() -> Response:
         store.delete()
         return Response(status_code=204)
+
+    def upload_list() -> UploadList:
+        files = uploads.list()
+        return UploadList(
+            files=files,
+            clip_seconds=clip_seconds(files),
+            max_clip_seconds=MAX_CLIP_SECONDS,
+            accepted_extensions=ACCEPTED_EXTENSIONS,
+            max_upload_bytes=MAX_UPLOAD_BYTES,
+        )
+
+    @app.get("/api/uploads")
+    def list_uploads() -> UploadList:
+        return upload_list()
+
+    @app.post("/api/uploads", status_code=201)
+    def add_upload(file: UploadFile) -> Upload:
+        name = file.filename or ""
+        kind = kind_for(name)
+        if kind is None:
+            raise HTTPException(400, UNSUPPORTED_MESSAGE)
+        if file.size is not None and file.size > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, too_big_message())
+
+        temp_path = uploads.receive(file.file)
+        try:
+            try:
+                seconds = media_seconds(temp_path, kind)
+            except MediaError:
+                raise HTTPException(400, UNREADABLE_MESSAGE) from None
+
+            with upload_lock:
+                if kind != "music":
+                    total = uploads.clip_seconds() + seconds
+                    if total > MAX_CLIP_SECONDS:
+                        raise HTTPException(
+                            400,
+                            f"Adding this would make your clips {minutes(total)} long. "
+                            f"The limit is {minutes(MAX_CLIP_SECONDS)}. "
+                            "Remove a clip, or use a shorter one.",
+                        )
+                return uploads.add(temp_path, name, kind, seconds)
+        finally:
+            temp_path.unlink(missing_ok=True)  # only still there if the file was refused
+
+    @app.delete("/api/uploads/{upload_id}", status_code=204)
+    def delete_upload(upload_id: str) -> Response:
+        if not uploads.delete(upload_id):
+            raise HTTPException(404, "That file was not found. It may already be deleted.")
+        return Response(status_code=204)
+
+    @app.get("/api/uploads/{upload_id}/thumbnail")
+    def upload_thumbnail(upload_id: str) -> FileResponse:
+        path = uploads.thumbnail_path(upload_id)
+        if path is None:
+            raise HTTPException(404, "No preview for this file.")
+        return FileResponse(path, media_type="image/jpeg")
 
     # The page itself. Mounted last so the /api routes above take priority.
     if frontend_dir.is_dir():

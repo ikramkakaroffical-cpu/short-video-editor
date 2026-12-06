@@ -20,6 +20,15 @@ function fakeBackend(initial: Status, reject?: { status: number; detail: string 
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (url === "/api/status") return json(status);
+    if (url === "/api/uploads") {
+      return json({
+        files: [],
+        clip_seconds: 0,
+        max_clip_seconds: 90,
+        accepted_extensions: [".mp4"],
+        max_upload_bytes: 500 * 1024 * 1024,
+      });
+    }
     if (url === "/api/key" && method === "POST") {
       if (reject) return json({ detail: reject.detail }, reject.status);
       const key: string = JSON.parse(init!.body as string).key.trim();

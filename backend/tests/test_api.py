@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app import key_check, main
 from app.key_check import KeyCheckError
 from app.key_store import KeyStore
+from app.uploads import UploadStore
 
 SECRET = "sk-ant-api03-very-secret-value-a1B2"
 
@@ -28,13 +29,19 @@ def frontend_dir(tmp_path):
 
 
 @pytest.fixture
-def make_client(store, frontend_dir, monkeypatch):
+def uploads(tmp_path):
+    return UploadStore(tmp_path / "data" / "uploads")
+
+
+@pytest.fixture
+def make_client(store, uploads, frontend_dir, monkeypatch):
     """Build a test client; ffmpeg=False pretends FFmpeg is not installed."""
     monkeypatch.setattr(key_check, "check_key", lambda key: None)
 
     def build(ffmpeg=True, frontend=frontend_dir):
         monkeypatch.setattr(main, "ffmpeg_available", lambda: ffmpeg)
-        return TestClient(main.create_app(key_store=store, frontend_dir=frontend))
+        app = main.create_app(key_store=store, upload_store=uploads, frontend_dir=frontend)
+        return TestClient(app)
 
     return build
 
