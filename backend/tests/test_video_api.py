@@ -115,7 +115,7 @@ def test_bad_plans_are_refused(client, media, plan, message):
 def test_only_one_video_at_a_time_and_no_deleting_meanwhile(client, media, monkeypatch):
     release = threading.Event()
 
-    def slow_render(clips, transitions, output, on_progress):
+    def slow_render(clips, transitions, output, on_progress, **kwargs):
         release.wait(10)
         output.write_bytes(b"pretend video")
 
@@ -135,7 +135,7 @@ def test_only_one_video_at_a_time_and_no_deleting_meanwhile(client, media, monke
 def test_any_failure_ends_the_job_with_a_plain_message(client, media, monkeypatch, maker, problem):
     """Even an unexpected error must not leave the job stuck on 'running'."""
 
-    def broken_render(clips, transitions, output, on_progress):
+    def broken_render(clips, transitions, output, on_progress, **kwargs):
         output.write_bytes(b"half")
         raise problem
 
@@ -171,6 +171,43 @@ def test_clip_that_vanishes_at_the_last_moment_gives_a_clear_message(client, med
     response = client.post("/api/video", json={"clips": [clip], "transitions": []})
     assert response.status_code == 400
     assert "refresh the page" in response.json()["detail"]
+
+
+def test_list_offers_text_styles_and_limits(client):
+    listing = client.get("/api/uploads").json()
+    assert listing["text_styles"] == ["bold", "clean", "highlight"]
+    assert listing["max_text_chars"] == 80
+    assert listing["max_text_items"] == 10
+
+
+def test_make_a_video_with_text(client, media):
+    clip = upload(client, media["picture"])
+    plan = {
+        "clips": [clip],
+        "transitions": [],
+        "texts": [
+            {"text": "Hello: 100%", "style": "bold", "start": 0, "end": 2},
+            {"text": "Follow for more", "style": "highlight", "start": 1},
+        ],
+    }
+    assert client.post("/api/video", json=plan).status_code == 202
+    assert wait_until_finished(client)["state"] == "done"
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ({"text": "", "style": "bold"}, "empty"),
+        ({"text": "Hi", "style": "comic"}, "styles can only be"),
+        ({"text": "Hi", "style": "bold", "start": 30}, "starts after the video ends"),
+    ],
+)
+def test_bad_text_is_refused_before_starting(client, media, text, message):
+    clip = upload(client, media["picture"])  # a 3-second video
+    response = client.post("/api/video", json={"clips": [clip], "transitions": [], "texts": [text]})
+    assert response.status_code == 400
+    assert message in response.json()["detail"]
+    assert client.get("/api/video").json()["state"] == "idle"
 
 
 def test_unsafe_video_names_are_refused(client):

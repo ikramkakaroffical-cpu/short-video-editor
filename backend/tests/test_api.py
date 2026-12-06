@@ -154,7 +154,7 @@ def test_missing_ffmpeg_is_reported_with_a_clear_message(make_client):
     with make_client(ffmpeg=False) as c:
         status = c.get("/api/status").json()
     assert status["ffmpeg_found"] is False
-    assert "Please install FFmpeg" in status["ffmpeg_message"]
+    assert "Please install the full FFmpeg" in status["ffmpeg_message"]
 
 
 def test_page_is_served_at_the_root(client):

@@ -9,14 +9,18 @@ Everything happens in a single FFmpeg run:
   3. clips without sound get silence, so sound and picture stay in step;
   4. neighbouring clips are joined with an xfade transition (sound is blended
      with acrossfade), or simply placed one after the other for "none";
-  5. the result is encoded as H.264 video + AAC audio in an MP4.
+  5. any text items are drawn on top (see text.py);
+  6. the result is encoded as H.264 video + AAC audio in an MP4.
 """
 
+import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable
+
+from app.text import FONT_FILE, TextItem, text_files, text_filters
 
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 SAMPLE_RATE = 48000
@@ -96,8 +100,14 @@ def _prepare(i: int, clip: Clip) -> list[str]:
     return [video, audio]
 
 
-def build_command(clips: list[Clip], transitions: list[str], output: Path) -> list[str]:
-    """The full FFmpeg command for this edit plan."""
+def build_command(
+    clips: list[Clip],
+    transitions: list[str],
+    output: Path,
+    texts: Sequence[TextItem] = (),
+) -> list[str]:
+    """The full FFmpeg command for this edit plan. With texts, FFmpeg must run
+    in a folder holding the font and the text files (render() sets this up)."""
     check_plan(len(clips), transitions)
 
     filters = []
@@ -128,6 +138,10 @@ def build_command(clips: list[Clip], transitions: list[str], output: Path) -> li
             length += clips[i].seconds - seconds
         video, audio = joined_video, joined_audio
 
+    if texts:
+        filters.append(f"[{video}]{','.join(text_filters(list(texts)))}[vtext]")
+        video = "vtext"
+
     return [
         "ffmpeg", "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
         *_inputs(clips),
@@ -148,17 +162,29 @@ def render(
     transitions: list[str],
     output: Path,
     on_progress: Callable[[float], None] = lambda fraction: None,
+    texts: Sequence[TextItem] = (),
 ) -> None:
     """Make the video at `output`. Reports progress from 0 to 1.
     Raises RenderError if FFmpeg fails; no half-made file is left behind."""
     length = total_seconds(clips, transitions)
-    command = build_command(clips, transitions, output)
+    clips = [replace(clip, path=clip.path.resolve()) for clip in clips]
+    # FFmpeg runs inside a temporary folder holding the text files and font,
+    # so the command can name them without Windows drive letters (which
+    # FFmpeg's filter syntax handles badly). Clip and output paths are absolute.
     # FFmpeg's warnings go to a temporary file, not a pipe: if a damaged clip
     # made it print a lot, a full pipe would freeze FFmpeg (and this app).
-    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as errors:
+    with (
+        tempfile.TemporaryDirectory() as workdir,
+        tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as errors,
+    ):
+        if texts:
+            shutil.copyfile(FONT_FILE, Path(workdir) / "font.ttf")
+            for name, words in text_files(list(texts)).items():
+                (Path(workdir) / name).write_text(words, encoding="utf-8")
+        command = build_command(clips, transitions, output.resolve(), texts)
         try:
             process = subprocess.Popen(
-                command, stdout=subprocess.PIPE, stderr=errors,
+                command, stdout=subprocess.PIPE, stderr=errors, cwd=workdir,
                 text=True, encoding="utf-8", errors="replace",
             )
         except OSError as error:

@@ -18,7 +18,8 @@ from app.config import (
 from app.ffmpeg_check import FFMPEG_MISSING_MESSAGE, ffmpeg_available
 from app.key_store import KeyStore, mask_key
 from app.media import ACCEPTED_EXTENSIONS, MediaError, has_audio, kind_for, media_seconds
-from app.render import TRANSITIONS, Clip, check_plan
+from app.render import TRANSITIONS, Clip, check_plan, total_seconds
+from app.text import MAX_TEXT_CHARS, MAX_TEXT_ITEMS, STYLES, TextItem, check_texts
 from app.uploads import Upload, UploadStore, clip_seconds
 from app.video_job import VideoJob, VideoMaker
 
@@ -52,6 +53,9 @@ class UploadList(BaseModel):
     accepted_extensions: list[str]
     max_upload_bytes: int
     transitions: list[str]  # the transition styles the page can offer
+    text_styles: list[str]  # the ready text styles
+    max_text_chars: int
+    max_text_items: int
 
 
 class NewOrder(BaseModel):
@@ -59,11 +63,13 @@ class NewOrder(BaseModel):
 
 
 class EditPlan(BaseModel):
-    """What to make: clip and picture ids in order, and one transition for each
-    join between two of them. The chat will fill in the same plan later."""
+    """What to make: clip and picture ids in order, one transition for each
+    join between two of them, and any text to show on top. The chat will fill
+    in the same plan later."""
 
     clips: list[str]
     transitions: list[str]
+    texts: list[TextItem] = []
 
 
 class MakeVideoRequest(EditPlan):
@@ -174,6 +180,9 @@ def create_app(
             accepted_extensions=ACCEPTED_EXTENSIONS,
             max_upload_bytes=MAX_UPLOAD_BYTES,
             transitions=TRANSITIONS,
+            text_styles=list(STYLES),
+            max_text_chars=MAX_TEXT_CHARS,
+            max_text_items=MAX_TEXT_ITEMS,
         )
 
     @app.get("/api/uploads")
@@ -266,7 +275,11 @@ def create_app(
     def make_video(body: MakeVideoRequest) -> VideoJob:
         with job_lock:  # so a file can't be deleted between checking and starting
             clips = load_clips(body)
-            if not maker.start(clips, body.transitions, body.local_time):
+            try:
+                texts = check_texts(body.texts, total_seconds(clips, body.transitions))
+            except ValueError as error:
+                raise HTTPException(400, str(error)) from None
+            if not maker.start(clips, body.transitions, body.local_time, texts):
                 raise HTTPException(409, BUSY_MESSAGE)
         return maker.status()
 

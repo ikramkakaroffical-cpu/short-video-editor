@@ -1,7 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getVideoJob, startVideo, videoUrl, type UploadedFile, type VideoJob } from "@/lib/api";
+import {
+  getVideoJob,
+  startVideo,
+  videoUrl,
+  type UploadList,
+  type UploadedFile,
+  type VideoJob,
+} from "@/lib/api";
+import TextItemsEditor, { toTextItems, type TextRow } from "./TextItemsEditor";
 
 // Joins the clips and pictures in list order, with one transition style for
 // every join. (Later the chat will choose a style for each join itself.)
@@ -25,12 +33,13 @@ function checkJob(onJob: (job: VideoJob) => void, onError: (message: string) => 
 
 type Props = {
   clips: UploadedFile[]; // clips and pictures, in order (no music)
-  transitions: string[];
+  settings: UploadList; // the backend's transitions, text styles and limits
   onBusyChange: (busy: boolean) => void;
 };
 
-export default function MakeVideoBar({ clips, transitions, onBusyChange }: Props) {
+export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
   const [transition, setTransition] = useState("fade");
+  const [textRows, setTextRows] = useState<TextRow[]>([]);
   const [job, setJob] = useState<VideoJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const running = job?.state === "running";
@@ -63,6 +72,7 @@ export default function MakeVideoBar({ clips, transitions, onBusyChange }: Props
         await startVideo({
           clips: clips.map((c) => c.id),
           transitions: Array(clips.length - 1).fill(transition),
+          texts: toTextItems(textRows),
         })
       );
     } catch (e) {
@@ -72,6 +82,14 @@ export default function MakeVideoBar({ clips, transitions, onBusyChange }: Props
 
   return (
     <div className="make-video" aria-label="Make video">
+      <TextItemsEditor
+        rows={textRows}
+        onChange={setTextRows}
+        styles={settings.text_styles}
+        maxChars={settings.max_text_chars}
+        maxItems={settings.max_text_items}
+        disabled={running}
+      />
       <div className="row-controls">
         <label htmlFor="transition">Between clips</label>
         <select
@@ -80,7 +98,7 @@ export default function MakeVideoBar({ clips, transitions, onBusyChange }: Props
           onChange={(e) => setTransition(e.target.value)}
           disabled={running}
         >
-          {transitions.map((t) => (
+          {settings.transitions.map((t) => (
             <option key={t} value={t}>
               {LABELS[t] ?? t}
             </option>

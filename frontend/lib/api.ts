@@ -74,6 +74,9 @@ export type UploadList = {
   accepted_extensions: string[];
   max_upload_bytes: number;
   transitions: string[]; // the transition styles that can be used between clips
+  text_styles: string[]; // the ready text styles
+  max_text_chars: number;
+  max_text_items: number;
 };
 
 export async function reorderUploads(ids: string[]): Promise<UploadList> {
@@ -94,8 +97,13 @@ export type VideoJob = {
   message: string | null; // why it failed
 };
 
-// Clip and picture ids in order, and one transition for each join between two.
-export type EditPlan = { clips: string[]; transitions: string[] };
+// Words shown on the video: style, and when (seconds of the finished video).
+// No end (null) means "until the end of the video".
+export type TextItem = { text: string; style: string; start: number; end: number | null };
+
+// Clip and picture ids in order, one transition for each join between two,
+// and any text to show on top.
+export type EditPlan = { clips: string[]; transitions: string[]; texts: TextItem[] };
 
 // The user's date and time, like "20261206-153012", used to name the video.
 export function localTimeStamp(now = new Date()): string {

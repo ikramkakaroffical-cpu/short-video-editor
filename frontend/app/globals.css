@@ -344,6 +344,54 @@ progress {
   font-weight: 600;
 }
 
+/* Text on video rows */
+.text-items {
+  border: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.text-items legend {
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+.text-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.text-row-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.time-input {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin: 0;
+  font-weight: 400;
+  color: var(--gray);
+}
+
+.time-input input {
+  width: 4.5rem;
+  padding: 0.45rem 0.5rem;
+}
+
+.add-text {
+  align-self: flex-start;
+  margin-left: 0;
+}
+
 select {
   flex: 1;
   min-width: 10rem;

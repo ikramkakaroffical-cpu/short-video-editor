@@ -263,7 +263,7 @@ export default function UploadPanel() {
       )}
 
       {list && (
-        <MakeVideoBar clips={clips} transitions={list.transitions} onBusyChange={setVideoBusy} />
+        <MakeVideoBar clips={clips} settings={list} onBusyChange={setVideoBusy} />
       )}
     </section>
   );
