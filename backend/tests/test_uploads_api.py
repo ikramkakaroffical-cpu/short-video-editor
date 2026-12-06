@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from app import main
 from app.key_store import KeyStore
 from app.uploads import UploadStore
+from app.video_job import VideoMaker
 from tests.conftest import needs_ffmpeg
 
 pytestmark = needs_ffmpeg
@@ -20,6 +21,7 @@ def make_app(uploads, tmp_path):
     return main.create_app(
         key_store=KeyStore(tmp_path / "api_key.json"),
         upload_store=uploads,
+        video_maker=VideoMaker(tmp_path / "outputs"),
         frontend_dir=tmp_path / "no-frontend",
     )
 

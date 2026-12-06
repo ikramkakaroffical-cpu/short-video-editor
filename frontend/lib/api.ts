@@ -73,7 +73,55 @@ export type UploadList = {
   // The backend's limits, so the page never keeps its own copy of them.
   accepted_extensions: string[];
   max_upload_bytes: number;
+  transitions: string[]; // the transition styles that can be used between clips
 };
+
+export async function reorderUploads(ids: string[]): Promise<UploadList> {
+  const response = await request("/api/uploads/order", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+  return response.json();
+}
+
+// --- Making the video ---
+
+export type VideoJob = {
+  state: "idle" | "running" | "done" | "failed";
+  progress: number; // 0 to 1
+  video: string | null; // file name of the finished video
+  message: string | null; // why it failed
+};
+
+// Clip and picture ids in order, and one transition for each join between two.
+export type EditPlan = { clips: string[]; transitions: string[] };
+
+// The user's date and time, like "20261206-153012", used to name the video.
+export function localTimeStamp(now = new Date()): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return (
+    `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-` +
+    `${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`
+  );
+}
+
+export async function getVideoJob(): Promise<VideoJob> {
+  return (await request("/api/video")).json();
+}
+
+export async function startVideo(plan: EditPlan): Promise<VideoJob> {
+  const response = await request("/api/video", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...plan, local_time: localTimeStamp() }),
+  });
+  return response.json();
+}
+
+export function videoUrl(name: string): string {
+  return `/api/videos/${name}`;
+}
 
 export async function listUploads(): Promise<UploadList> {
   return (await request("/api/uploads")).json();

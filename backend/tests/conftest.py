@@ -43,4 +43,12 @@ def media(tmp_path_factory):
     # A 50-second video renamed to look like a picture.
     files["video_as_picture"] = folder / "sneaky.png"
     shutil.copy(files["long_video"], files["video_as_picture"])
+    # For joining: a wide clip with sound, and a tall clip without sound.
+    files["wide_with_sound"] = folder / "wide.mp4"
+    _ffmpeg("-f", "lavfi", "-i", "testsrc=size=320x180:rate=25",
+            "-f", "lavfi", "-i", "sine=frequency=330", "-t", "2",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(files["wide_with_sound"]))
+    files["tall_silent"] = folder / "tall.mp4"
+    _ffmpeg("-f", "lavfi", "-i", "testsrc=size=180x320:rate=24", "-t", "1.5",
+            "-pix_fmt", "yuv420p", str(files["tall_silent"]))
     return files

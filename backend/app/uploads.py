@@ -5,7 +5,14 @@ Each upload is stored as three files with the same random id:
     abc123def456.json        its details (original name, kind, length, size)
     abc123def456.thumb.jpg   a small preview picture (not for music)
 The original file name is only kept for showing; it is never used as a path.
+
+The order the user chose is kept in order.txt (one id per line). Files not in
+it (new uploads, or if it is missing or damaged) go after, oldest first.
 """
+
+# Read type hints lazily: UploadStore has a method named "list", which would
+# otherwise hide Python's own list type in the hints written after it.
+from __future__ import annotations
 
 import json
 import re
@@ -87,14 +94,28 @@ class UploadStore:
         return Upload(**details)
 
     def list(self) -> list[Upload]:
-        """All uploads, oldest first. Broken or half-deleted entries are skipped."""
+        """All uploads in the user's order. Broken or half-deleted entries are skipped."""
         entries = []
         for path in self.folder.glob("*.json"):
             details = self._read(path)
             if details and (self.folder / details["file"]).is_file():
                 entries.append(details)
-        entries.sort(key=lambda d: d["added"])
+        rank = {upload_id: i for i, upload_id in enumerate(self._read_order())}
+        entries.sort(key=lambda d: (rank.get(d["id"], len(rank)), d["added"]))
         return [Upload(**d) for d in entries]
+
+    def set_order(self, ids: list[str]) -> None:
+        """Save a new order. It must name every upload exactly once."""
+        if sorted(ids) != sorted(u.id for u in self.list()):
+            raise ValueError("the new order must list every file exactly once")
+        temp = self._order_file().with_suffix(".tmp")
+        temp.write_text("\n".join(ids), encoding="utf-8")
+        temp.replace(self._order_file())
+
+    def media_path(self, upload_id: str) -> Path | None:
+        """Where an upload's file is on disk, or None if there is no such upload."""
+        details = self._valid_details(upload_id)
+        return self.folder / details["file"] if details else None
 
     def clip_seconds(self) -> float:
         return clip_seconds(self.list())
@@ -115,6 +136,15 @@ class UploadStore:
         return path if path.is_file() else None
 
     # --- helpers ---
+
+    def _order_file(self) -> Path:
+        return self.folder / "order.txt"
+
+    def _read_order(self) -> list[str]:
+        try:
+            return self._order_file().read_text(encoding="utf-8").split()
+        except (OSError, ValueError):
+            return []
 
     def _details(self, upload_id: str) -> Path:
         return self.folder / f"{upload_id}.json"

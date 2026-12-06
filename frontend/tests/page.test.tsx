@@ -27,8 +27,10 @@ function fakeBackend(initial: Status, reject?: { status: number; detail: string 
         max_clip_seconds: 90,
         accepted_extensions: [".mp4"],
         max_upload_bytes: 500 * 1024 * 1024,
+        transitions: ["none", "fade"],
       });
     }
+    if (url === "/api/video") return json({ state: "idle", progress: 0, video: null, message: null });
     if (url === "/api/key" && method === "POST") {
       if (reject) return json({ detail: reject.detail }, reject.status);
       const key: string = JSON.parse(init!.body as string).key.trim();

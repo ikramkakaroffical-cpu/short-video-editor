@@ -131,6 +131,14 @@ def media_seconds(path: Path, kind: str) -> float:
     return seconds
 
 
+def has_audio(path: Path) -> bool:
+    """True if the file has a sound track."""
+    try:
+        return _has_audio_stream(_probe(path).get("streams", []))
+    except MediaError:
+        return False
+
+
 def make_thumbnail(source: Path, target: Path, kind: str, seconds: float) -> bool:
     """Save a small JPEG preview. Returns False if it could not be made."""
     if kind == "music":

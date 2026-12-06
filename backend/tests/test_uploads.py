@@ -110,6 +110,44 @@ def test_receive_writes_the_incoming_data(store):
     assert temp.read_bytes() == b"some video bytes"
 
 
+def test_chosen_order_is_kept_and_survives_a_restart(store, media):
+    a = add_file(store, media["video"], "a.mp4", "video", 2.0)
+    b = add_file(store, media["picture"], "b.png", "picture", 3.0)
+    c = add_file(store, media["music"], "c.wav", "music", 2.0)
+    store.set_order([c.id, b.id, a.id])
+    assert [u.id for u in UploadStore(store.folder).list()] == [c.id, b.id, a.id]
+
+
+def test_new_uploads_go_after_the_chosen_order(store, media):
+    a = add_file(store, media["video"], "a.mp4", "video", 2.0)
+    b = add_file(store, media["picture"], "b.png", "picture", 3.0)
+    store.set_order([b.id, a.id])
+    c = add_file(store, media["music"], "c.wav", "music", 2.0)
+    assert [u.id for u in store.list()] == [b.id, a.id, c.id]
+
+
+def test_order_must_name_every_file_once(store, media):
+    a = add_file(store, media["video"], "a.mp4", "video", 2.0)
+    add_file(store, media["picture"], "b.png", "picture", 3.0)
+    for ids in ([a.id], [a.id, a.id], [a.id, "aaaaaaaaaaaa"]):
+        with pytest.raises(ValueError):
+            store.set_order(ids)
+
+
+def test_damaged_order_file_falls_back_to_upload_order(store, media):
+    a = add_file(store, media["video"], "a.mp4", "video", 2.0)
+    b = add_file(store, media["picture"], "b.png", "picture", 3.0)
+    (store.folder / "order.txt").write_bytes(b"\xff\xfe garbage")
+    assert [u.id for u in store.list()] == [a.id, b.id]
+
+
+def test_media_path_only_for_real_uploads(store, media):
+    a = add_file(store, media["video"], "a.mp4", "video", 2.0)
+    assert store.media_path(a.id) == store.folder / f"{a.id}.mp4"
+    assert store.media_path("aaaaaaaaaaaa") is None
+    assert store.media_path("../secret") is None
+
+
 def test_partial_uploads_are_cleaned_up(store):
     partial = store.new_temp_path()
     partial.write_bytes(b"half a video")

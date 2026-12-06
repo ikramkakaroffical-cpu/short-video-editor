@@ -4,7 +4,7 @@ Edit TikToks, Reels and YouTube Shorts by chatting with AI. Upload your clips an
 
 It runs on your own PC. You use your own Claude API key, which is saved only on your PC.
 
-> **Status:** adding your Claude API key and uploading your files are built. The chat box is there, but AI editing is coming next.
+> **Status:** adding your Claude API key, uploading your files, and joining them into one tall video with transitions are built. The chat box is there, but AI editing is coming next.
 
 You can run the app in **two ways**. Pick one.
 
@@ -127,6 +127,32 @@ What you can upload:
 
 Uploaded files are kept in `data/uploads/` and stay there when you stop and restart the app.
 
+## Making a video
+
+1. **Put your clips in order.** Use the ▲ and ▼ arrows next to each clip or picture. The video follows the list from top to bottom. The order is remembered.
+2. **Pick how one clip changes into the next**, in the "Between clips" menu:
+
+   | Style | What you see |
+   |---|---|
+   | No transition (straight cut) | The next clip starts straight away |
+   | Fade | The picture fades from one clip to the next |
+   | Dissolve | The clips melt into each other |
+   | Slide left | The next clip slides in from the right |
+   | Wipe left | The next clip wipes across from the right |
+
+   Each transition takes half a second.
+3. **Click "Make video".** A progress bar shows how far it has got. Short videos usually take a few seconds.
+4. When it says **"Your video is ready"**, click **Open video** to watch it in a new browser tab.
+
+What you get:
+
+- One tall video in the Shorts shape: 1080 × 1920, ready for TikTok, Reels and YouTube Shorts.
+- Clips of other shapes are fitted inside with black bars, never stretched.
+- Each picture is shown for 3 seconds.
+- Each clip keeps its own sound. Music isn't added yet.
+
+Finished videos are saved in `data/outputs/`, named by date and time, for example `video-20261206-153012.mp4`.
+
 ## If something goes wrong
 
 - **"FFmpeg is needed"**: FFmpeg isn't installed, or your terminal can't find it. Install it (see above), reopen the terminal and start the app again. With Docker this can't happen.
@@ -134,6 +160,8 @@ Uploaded files are kept in `data/uploads/` and stay there when you stop and rest
 - **"Can't connect"**: the app isn't running. Start it with the start script.
 - **"Adding this would make your clips … long"**: you've reached the 1:30 limit. Delete a clip, or use a shorter one.
 - **"This file couldn't be read"**: the file is damaged, or isn't really the kind its name says (for example, a video renamed to `.png`).
+- **"Your video is still being made"**: wait for the progress bar to finish before deleting files or making another video.
+- **"The video couldn't be made"**: try again. If it keeps happening, delete clips one by one to find a damaged one.
 - **Port 8000 is busy**: another program is using it. Stop that program, or stop an old copy of this app with the stop script.
 
 ## For developers
