@@ -12,44 +12,130 @@ The user downloads the project from GitHub, runs it on their own PC, and adds th
 
 ## Current state
 
-Done: NOED-2 (Step 1: the app opens), NOED-3 (Step 2: the screen), NOED-4 (Step 3: join clips), NOED-5 (Step 4: text) and NOED-11 (Step 5: captions from the voice). What exists now:
+### Status
 
-- First page: the user pastes their Claude API key. The backend checks it with Anthropic (`models.list`, free, no tokens) and saves it in `data/api_key.json`, so it is asked for only once. Keys with spaces or line breaks are refused. The full key is never logged or sent back to the page; the page only sees the last 4 characters.
-- Main page: chat on the left half, "Your files" on the right half, and a "Change key" button to replace or remove the key.
-- Chat half (`ChatPanel.tsx`): message list, typing box, Send (Enter sends, Shift+Enter is a new line). It is NOT connected to the AI yet: every message gets a fixed reply saying AI editing comes later. NOED-7 connects it.
-- Uploads half (`UploadPanel.tsx`): drag and drop or "Choose files", several at once, uploaded one after another with a progress bar each. The list shows a preview picture (music shows ♪), name, length, size and a Delete button, plus the total "Clips: 0:47 of 1:30". Clips and pictures have ▲▼ arrows to change their order (music has none: it is not joined); the order is saved in `data/uploads/order.txt` and kept after a restart. Uploads stay after a restart.
-- Make video bar (`MakeVideoBar.tsx`, bottom of the uploads half): one transition style for every join (menu, default Fade) and a "Make video" button. It joins clips and pictures in list order, shows "Making your video… 42%" with a progress bar (asks the backend once a second), then "Your video is ready" with an "Open video" link that opens the MP4 in a new tab. While a video is being made, Delete and the arrows are off. After a page refresh only a video still being made is shown. The proper player and save button are NOED-9.
-- Text on video editor (`TextItemsEditor.tsx`, inside the Make video bar): "+ Add text" adds a row with the words (max 80 characters), a style menu (Bold / Clean / Highlight), "from" and "to" seconds (empty from = 0, empty to = until the end) and Remove. Up to 10 rows. Rows live in the page only (not saved after a refresh); NOED-7's chat will fill the same text items.
-- Text (`backend/app/text.py`): drawn by FFmpeg `drawtext` in the same single run, after the joins. Decisions:
-  - Font: Montserrat Bold, shipped in `backend/app/fonts/` with its licence (`OFL.txt`, SIL Open Font License). Same font with and without Docker.
-  - Styles (`STYLES`): Bold = white, 6 px black outline, centre, 96 px; Clean = white text on ONE dark bar (black at 65%) across the safe area behind all lines, bottom, 60 px; Highlight = dark text (#111111) on a yellow box (#FFD400) per line, top, 60 px. Voice captions (NOED-11) are drawn with these same styles.
-  - Safe area (keeps text clear of TikTok/Reels/Shorts buttons): 80 px from each side, top edge 260 px, bottom edge 380 px from the bottom.
-  - Line breaks are measured with the real font (Pillow, `layout()`); at most 3 lines. If it doesn't fit, the size steps down 4 px at a time to a minimum (Bold 56, others 44), then the text is refused with "too long to fit".
-  - Checks (`check_texts`, before the job starts): 1–80 characters after removing invisible/control characters and extra spaces; at most 10 items; style must exist; times must be numbers; start inside the video; end after start; end past the video is cut to the end.
-  - The words go to FFmpeg in small files (`text_files()`, `textfile=` with `expansion=none`), never inside the command, so `% : ' \` show as typed. FFmpeg runs in a temporary folder holding these files and `font.ttf`, so filter paths have no Windows drive letters. Emojis are not in the font and show as empty boxes.
-- Joining (`backend/app/render.py`): the input is an edit plan — clip ids in order, one transition per join, and text items `{text, style, start, end}` (`EditPlan` in `main.py`); NOED-7's chat must produce this same plan, and the backend checks it (`check_plan`) before running anything. One FFmpeg run: each clip is scaled to fit 1080x1920 and padded with black (never stretched), set to 30 fps, held on its last frame if short, and cut to its stored length; pictures are looped for 3 s; clips without sound get silence (`anullsrc`). Joins use `xfade` + `acrossfade` (0.5 s, never more than half the shorter clip) or `concat` for "none" (followed by `settb=1/30` so a later xfade accepts it). The whole output is also capped with `-t`, so a file that lies about its length can't make the video longer. Output: H.264 (`libx264 -preset veryfast -crf 20`), AAC 160k 48 kHz stereo, `+faststart`.
-- Video jobs (`backend/app/video_job.py`, `VideoMaker`): one video at a time in a background thread. It is written to `data/outputs/<name>.part`, then renamed to `video-YYYYMMDD-HHMMSS.mp4` (time from the user's browser, because Docker's clock is UTC; a number is added if the name exists). Any error ends the job as "failed" with a plain message (details only in the log). FFmpeg's warnings go to a temporary file so a chatty FFmpeg can't freeze the app. Half-made `.part` videos are removed on start.
-- Upload rules (checked in the backend; the page gets the limits from `GET /api/uploads` and checks early too):
-  - Accepted: video MP4, MOV, WEBM, MKV; pictures JPG, JPEG, PNG, WEBP; music MP3, WAV, M4A (list in `backend/app/media.py`).
-  - Up to 500 MB per file (`MAX_UPLOAD_BYTES` in `config.py`). Too-big uploads are refused from the announced size, before the body is received.
-  - Clips plus pictures may total at most 90 s (`MAX_CLIP_SECONDS`). A picture counts as 3 s (`PICTURE_SECONDS`). Music does not count.
-  - ffprobe checks the real contents: a file must really be what its extension says (a video renamed .png is refused). Length comes from the file header, then from each stream, then by reading the file through.
-- Storage: each upload in `data/uploads/` is `<id>.<ext>` + `<id>.json` (original name, kind, seconds, size) + `<id>.thumb.jpg`. Ids are 12 random hex characters; the original name is only shown, never used as a path. A failed save removes all its pieces; cut-off `*.part` files are removed on start.
-- Captions from the voice (`CaptionsEditor.tsx` in the Make video bar; backend `captions.py` + `caption_job.py`). Decisions:
-  - Flow: pick a caption style (default Clean), click "Find the words"; the backend makes the joined sound of the current clips and transitions (`render_audio`: 16 kHz mono WAV, same timing as the finished video), turns speech into words, and groups them. The page shows each caption's time and words in an editable list ("Heard: English"); the user fixes words, removes lines (or empties them), then "Make video" sends `captions: {style, lines}` and they are drawn like text items. Captions don't count toward the 10-text limit (max 1000).
-  - Model: faster-whisper "base", `device="cpu"`, `compute_type="int8"`, language detected automatically, `word_timestamps=True`, `vad_filter=True`. Downloaded once (about 145 MB, from Hugging Face — only the model is fetched, no audio is sent anywhere) into `data/models/` (`MODELS_DIR`), so Docker keeps it after a restart. While it downloads the page says so. The WAV is read with Python's `wave` + numpy and passed as samples, so faster-whisper's own audio decoder (`av`, whose versions clashed) is never used.
-  - Grouping (`group_words`): up to 3 words per caption; a new caption after a 0.6 s pause or a sentence end (. ? !). A caption stays up until the next one while speech continues, lingers 0.3 s before a pause, is shown at least 0.3 s, and never overlaps the next.
-  - Job (`CaptionFinder`): states idle / preparing / listening / done / no_speech / failed; one at a time; deleting files is blocked meanwhile. No speech -> "We couldn't hear any speech in your video, so no captions were added." and no captions. A failed first download says to check the internet. The job also returns the clip ids and transitions it was found for; the page compares them with the current ones and, if they differ, hides the captions with "Your clips changed — please find the words again" and doesn't send them. Caption rows live in the page only.
-  - Both background jobs (`VideoMaker`, `CaptionFinder`) build on `JobRunner` in `jobs.py`; the page asks how they are going once a second with `usePolling` (`frontend/lib/usePolling.ts`).
-- FFmpeg gets its filter graph from a file (`-filter_complex_script graph.txt` in the temporary folder), because many captions can make it longer than Windows allows for a command line. This option works on FFmpeg 5.1 (Docker) and newer; the newer `-/filter_complex` does not exist in 5.1.
-- FFmpeg check on start: needs `ffmpeg`, `ffprobe`, and FFmpeg's `drawtext` filter (some very small FFmpeg builds lack it). If any is missing, the page shows a clear install message instead of the app.
-- Backend API (`backend/app/main.py`): `GET /api/status`, `POST /api/key`, `DELETE /api/key`, `GET /api/uploads` (files, clip_seconds, max_clip_seconds, accepted_extensions, max_upload_bytes, transitions, text_styles, max_text_chars, max_text_items), `POST /api/uploads` (one file per request, field `file`), `PUT /api/uploads/order` (`{ids}`, must list every upload once), `DELETE /api/uploads/{id}` (409 while a video is being made), `GET /api/uploads/{id}/thumbnail`, `GET /api/video` (job: state idle/running/done/failed, progress, video, message), `GET /api/captions` (job: state, progress, message, language, captions, clips, transitions), `POST /api/captions` (`{clips, transitions}`; 202, or 409 if already listening), `POST /api/video` (`{clips, transitions, texts?, captions?: {style, lines}, local_time?}`; 202, or 409 if one is already being made), `GET /api/videos/{name}` (the MP4). The built frontend (`frontend/out/`) is served at `/`.
-- Backend files: `config.py` (paths and limits), `key_store.py`, `key_check.py`, `ffmpeg_check.py`, `media.py` (kinds, ffprobe lengths, sound check, thumbnails), `uploads.py` (`UploadStore`, order), `render.py` (edit plan to FFmpeg command, and running it with progress), `text.py` (text styles, checks, line breaks, drawtext filters; uses Pillow), `fonts/` (Montserrat Bold + OFL licence), `jobs.py` (`JobRunner`, shared by the background jobs), `video_job.py` (`VideoMaker`), `captions.py` (speech model, listening, grouping, caption checks), `caption_job.py` (`CaptionFinder`), `main.py` (`create_app()` factory, used by tests).
-- Frontend: one Next.js page (`frontend/app/page.tsx`) with components in `frontend/app/components/`; all backend calls go through `frontend/lib/api.ts` (uploads use XMLHttpRequest for progress); `frontend/lib/format.ts` formats lengths and sizes; `frontend/lib/usePolling.ts` asks the backend about a job once a second.
-- Tests: backend `cd backend && uv run pytest` (tests marked `live` call the real Anthropic API using the `.env` key; tests make tiny real media with FFmpeg in `tests/conftest.py`; `test_render.py` makes real 1080x1920 videos for every transition and checks size, fps, codecs and length; `test_text.py` renders each text style on a black picture and checks pixel colours in the right place and time; `test_captions.py` and `test_caption_api.py` cover grouping, checks, the joined sound, 400 captions in one video, and the real speech model on `tests/fixtures/speech.wav` — a Windows text-to-speech voice saying "Hello everyone. Welcome to my channel. Today we are going to the beach." The real-model tests are marked `live` and download the model the first time); frontend `cd frontend && npm test` (Vitest + Testing Library; a fake XMLHttpRequest drives upload progress).
-- Scripts: Mac and Linux Docker scripts share `scripts/docker-start.sh` and `scripts/docker-stop.sh`. The local scripts keep the backend's process id in `.run/` (git-ignored), check the id is really the app before acting, refuse to start if port 8000 is busy, and only report "running" once the app answers.
+Done and merged into `main` (one PR each):
 
-Not built yet: chat connected to AI (filling the edit plan, and starting captions when the user says "add captions"), music mixing, player and download.
+| Jira | Step | PR |
+|---|---|---|
+| NOED-2 | Step 1: the app opens (API key page, project foundation) | #1 |
+| NOED-3 | Step 2: the screen (chat half, uploads half, file list) | #2 |
+| NOED-4 | Step 3: join clips (edit plan, transitions, video jobs) | #3 |
+| NOED-5 | Step 4: text (three ready styles) | #4 |
+| NOED-11 | Step 5: captions from the voice | #5 |
+
+Still to build, in Jira's order:
+
+| Jira | Step | What it asks |
+|---|---|---|
+| NOED-6 | Step 6: Music | A music track under the video, quieter than the voice (and cut to the video's length). |
+| NOED-7 | Step 7: Chat does the work | The user types what they want; the chat fills the edit plan (clips order, transitions, text, captions, music) and runs it. Also "add captions" in the chat starts the captions step. |
+| NOED-9 | Step 8: Watch and download | A player for the finished video and a save button (replaces today's "Open video" link). |
+| NOED-10 | Step 9: Share it | Public guide with both ways (Docker and without), how to add the key, upload, make the first video; a short demo. |
+
+NOED-1 is the project summary, not a build step. There is no NOED-8.
+
+### What the user sees
+
+- **First page:** the user pastes their Claude API key. The backend checks it with Anthropic (`models.list`, free, no tokens) and saves it in `data/api_key.json`, so it is asked for only once. Keys with spaces or line breaks are refused. The full key is never logged or sent back to the page; the page only sees the last 4 characters. If FFmpeg is missing, a clear install message is shown instead of the app.
+- **Main page:** chat on the left half, "Your files" on the right half, and a "Change key" button (replace or remove the key).
+- **Chat half** (`ChatPanel.tsx`): message list, typing box, Send (Enter sends, Shift+Enter is a new line). NOT connected to the AI yet: every message gets a fixed reply saying AI editing comes later. NOED-7 connects it.
+- **Uploads half** (`UploadPanel.tsx`): drag and drop or "Choose files", several at once, uploaded one after another with a progress bar each. The list shows a preview picture (music shows ♪), name, length, size and Delete, plus the total "Clips: 0:47 of 1:30". Clips and pictures have ▲▼ arrows to change their order (music has none: it is not joined). Uploads and order stay after a restart.
+- **Make video bar** (`MakeVideoBar.tsx`, bottom of the uploads half), top to bottom:
+  - **Text on video** (`TextItemsEditor.tsx`): "+ Add text" adds a row with the words (max 80 characters), style (Bold / Clean / Highlight), "from" and "to" seconds (empty from = 0, empty to = until the end) and Remove. Up to 10 rows.
+  - **Captions from the voice** (`CaptionsEditor.tsx`): caption style (default Clean) and "Find the words". Shows the first-time download note, then "Listening to your video… 40%", then an editable list of captions with their times and "Heard: English". The user fixes words, removes or empties lines. No speech gives a clear message. If the clips or transition change afterwards, the captions are hidden with "Your clips changed — please find the words again" and not sent.
+  - **Between clips** transition menu (default Fade) and **Make video**. Shows "Making your video… 42%", then "Your video is ready" with an "Open video" link (new tab). The proper player and save button are NOED-9.
+  - While a video is being made or the words are being found: Make video, Delete and the arrows are off. After a page refresh, only work still in progress is picked up again.
+  - Text rows and caption rows live in the page only (not saved after a refresh). NOED-7's chat will fill the same items.
+
+### How the video is made (backend)
+
+- **Edit plan** (`EditPlan` in `main.py`) — the single input for making a video. NOED-7's chat must produce exactly this, and the backend checks it before running anything:
+  - `clips`: clip and picture ids in order (no music)
+  - `transitions`: one per join, each one of `none`, `fade`, `dissolve`, `slideleft`, `wipeleft` (`check_plan`)
+  - `texts`: `[{text, style, start, end}]` (`check_texts`)
+  - `captions`: `{style, lines: [{text, start, end}]}` (`check_captions`); drawn like text items
+- **Joining** (`render.py`, `_join`): one FFmpeg run. Each clip is scaled to fit 1080x1920 and padded with black (never stretched), set to 30 fps, held on its last frame if short, and cut to its stored length. Pictures are looped for 3 s. Clips without sound get silence (`anullsrc`). Joins use `xfade` + `acrossfade` (0.5 s, never more than half the shorter clip), or `concat` for "none" (followed by `settb=1/30` so a later xfade accepts it). The whole output is capped with `-t`, so a file that lies about its length can't make the video longer. Output: H.264 (`libx264 -preset veryfast -crf 20`), AAC 160k 48 kHz stereo, `+faststart`.
+- **FFmpeg runs in a temporary folder** holding the font, the text files and the filter graph. The graph is passed with `-filter_complex_script graph.txt`, because many captions can make it longer than Windows allows for a command (about 32,000 characters). This option works on FFmpeg 5.1 (Docker) and newer; the newer `-/filter_complex` does not exist in 5.1. FFmpeg's warnings go to a temporary file so a chatty FFmpeg can't freeze the app.
+- **Video jobs** (`video_job.py`, `VideoMaker`): one video at a time in a background thread. Written to `data/outputs/<name>.part`, then renamed to `video-YYYYMMDD-HHMMSS.mp4` (time sent by the user's browser, because Docker's clock is UTC; a number is added if the name exists). Any error ends the job as "failed" with a plain message (details only in the log). Half-made `.part` files are removed on start.
+- **Background jobs** (`VideoMaker`, `CaptionFinder`) share `JobRunner` (`jobs.py`): one job at a time, a state the page can ask about, and safe updates from the thread. The page asks once a second with `usePolling` (`frontend/lib/usePolling.ts`).
+
+### Text decisions (`text.py`)
+
+- Drawn by FFmpeg `drawtext` in the same run, after the joins. Each line is its own filter, centred on its own.
+- **Font:** Montserrat Bold, shipped in `backend/app/fonts/` with its licence (`OFL.txt`, SIL Open Font License). Same font with and without Docker. Emojis are not in the font and show as empty boxes.
+- **Styles** (`STYLES`):
+  - Bold: white, 6 px black outline, centre, 96 px (smallest 56)
+  - Clean: white text on ONE dark bar (black at 65%) across the safe area behind all lines, bottom, 60 px (smallest 44)
+  - Highlight: dark text (#111111) on a yellow box (#FFD400) per line, top, 60 px (smallest 44)
+- **Safe area** (keeps text clear of TikTok/Reels/Shorts buttons): 80 px from each side, top edge at 260 px, bottom edge 380 px from the bottom.
+- **Line breaks** are measured with the real font (Pillow, `layout()`), at most 3 lines. If it doesn't fit, the size steps down 4 px at a time to the style's smallest size, then the text is refused ("too long to fit"). A full 80-character sentence fits every style.
+- **Checks** (`check_texts`): 1–80 characters after removing invisible/control characters and extra spaces (`tidy`); at most 10 items; style must exist; times must be numbers; start inside the video; end after start; an end past the video is cut to the end.
+- The words go to FFmpeg in small files (`text_files()`, `textfile=` with `expansion=none`), never inside the command, so `% : ' \` show as typed.
+
+### Captions decisions (`captions.py`, `caption_job.py`)
+
+- **Flow:** "Find the words" makes the joined sound of the current clips and transitions (`render_audio`: 16 kHz mono WAV, same timing as the finished video), turns speech into words, and groups them into captions. The user corrects them; "Make video" sends them in the edit plan. Captions don't count toward the 10-text limit (max 1000).
+- **Model:** faster-whisper "base", `device="cpu"`, `compute_type="int8"`, language detected automatically, `word_timestamps=True`, `vad_filter=True`. Downloaded once (about 145 MB, from Hugging Face — only the model is fetched, no audio is sent anywhere) into `data/models/` (`MODELS_DIR`), so Docker keeps it after a restart. The page says when it is downloading. On Windows, Hugging Face prints a harmless "symlinks" warning and copies the files instead.
+- **The WAV is read with Python's `wave` + numpy** and passed as samples. faster-whisper's own decoder (`av`) is never used: the installed `av` version rejects an option faster-whisper passes.
+- **Grouping** (`group_words`): up to 3 words per caption; a new caption after a 0.6 s pause or a sentence end (. ? !). A caption stays up until the next one while speech continues, lingers 0.3 s before a pause, is shown at least 0.3 s, and never overlaps the next.
+- **Job** (`CaptionFinder`): states idle / preparing / listening / done / no_speech / failed. No speech -> "We couldn't hear any speech in your video, so no captions were added." and no captions. A failed first download says to check the internet. The job returns the clip ids and transitions it listened to, so the page can tell (even after a refresh) when the captions no longer fit.
+
+### Uploads, rules and limits
+
+- **Accepted:** video MP4, MOV, WEBM, MKV; pictures JPG, JPEG, PNG, WEBP; music MP3, WAV, M4A (list in `media.py`). The page gets all limits from `GET /api/uploads` and checks early; the backend checks everything again.
+- **Size:** up to 500 MB per file (`MAX_UPLOAD_BYTES` in `config.py`). Too-big uploads are refused from the announced size, before the body is received.
+- **Length:** clips plus pictures may total at most 90 s (`MAX_CLIP_SECONDS`; CLAUDE.md's "about one minute" was set to 90 s). A picture counts as 3 s (`PICTURE_SECONDS`). Music does not count.
+- **Real contents:** ffprobe checks a file really is what its extension says (a video renamed .png is refused). Length comes from the file header, then from each stream, then by reading the file through.
+- **Storage:** each upload in `data/uploads/` is `<id>.<ext>` + `<id>.json` (original name, kind, seconds, size) + `<id>.thumb.jpg`. Ids are 12 random hex characters; the original name is only shown, never used as a path. The order is in `data/uploads/order.txt`. A failed save removes all its pieces; cut-off `*.part` files are removed on start.
+- **No clashes:** starting a video or caption job and deleting a file never happen at the same moment (`job_lock`); deleting is refused (409) while a video is being made or the words are being found.
+- **FFmpeg check on start:** needs `ffmpeg`, `ffprobe`, and FFmpeg's `drawtext` filter (some very small FFmpeg builds lack it).
+
+### Backend API (`main.py`)
+
+| Method and address | What it does |
+|---|---|
+| `GET /api/status` | ffmpeg_found, ffmpeg_message, has_key, key_hint |
+| `POST /api/key`, `DELETE /api/key` | Save (after checking with Anthropic) or remove the key |
+| `GET /api/uploads` | files, clip_seconds, max_clip_seconds, accepted_extensions, max_upload_bytes, transitions, text_styles, max_text_chars, max_text_items |
+| `POST /api/uploads` | One file per request, form field `file` |
+| `PUT /api/uploads/order` | `{ids}`, must list every upload once |
+| `DELETE /api/uploads/{id}` | 409 while a video is being made or the words are being found |
+| `GET /api/uploads/{id}/thumbnail` | The preview picture |
+| `POST /api/captions`, `GET /api/captions` | Find the words for `{clips, transitions}` (202, or 409 if busy); job: state, progress, message, language, captions, clips, transitions |
+| `POST /api/video`, `GET /api/video` | Make a video from the edit plan plus `local_time?` (202, or 409 if busy); job: state idle/running/done/failed, progress, video, message |
+| `GET /api/videos/{name}` | The finished MP4 (only names this app creates) |
+
+The built frontend (`frontend/out/`) is served at `/`.
+
+### Files
+
+- **Backend** (`backend/app/`): `config.py` (paths and limits), `key_store.py`, `key_check.py`, `ffmpeg_check.py`, `media.py` (kinds, ffprobe lengths, sound check, thumbnails), `uploads.py` (`UploadStore`, order), `render.py` (edit plan to FFmpeg command, video and sound-only), `text.py` (styles, checks, line breaks, drawtext filters; uses Pillow), `fonts/`, `jobs.py` (`JobRunner`), `video_job.py` (`VideoMaker`), `captions.py` (speech model, listening, grouping, caption checks), `caption_job.py` (`CaptionFinder`), `main.py` (`create_app()` factory: tests pass their own stores and jobs so they never touch the real `data/`).
+- **Frontend:** one Next.js 16 page (`frontend/app/page.tsx`, static export) with components in `frontend/app/components/`. All backend calls go through `frontend/lib/api.ts` (uploads use XMLHttpRequest for progress). `frontend/lib/format.ts` formats lengths and sizes. `frontend/AGENTS.md` (from Next.js) says to read the docs in `node_modules/next/dist/docs/` before writing Next.js code, because this version differs from older ones.
+- **Main packages:** backend `fastapi`, `uvicorn`, `anthropic`, `python-multipart`, `pillow`, `faster-whisper`, `numpy` (Python 3.13, uv); frontend `next`, `react`, and for tests `vitest`, `@testing-library/react`, `jsdom`.
+
+### Tests
+
+- **Backend:** `cd backend && uv run pytest` (208 tests). Add `-m "not live"` to skip the slow ones that use the internet or the real speech model.
+  - `live` tests call the real Anthropic API (the `.env` key) and the real speech model (downloads the model the first time).
+  - `tests/conftest.py` makes tiny real media with FFmpeg (clips with and without sound, wide and tall, a black picture, fakes).
+  - `test_render.py` makes real 1080x1920 videos for every transition and checks size, fps, codecs and length.
+  - `test_text.py` renders each text style on a black picture and checks pixel colours in the right place and time.
+  - `test_captions.py` and `test_caption_api.py` cover grouping, checks, the joined sound, 400 captions in one video, and the real model on `tests/fixtures/speech.wav` — a Windows text-to-speech voice saying "Hello everyone. Welcome to my channel. Today we are going to the beach."
+- **Frontend:** `cd frontend && npm test` (50 tests, Vitest + Testing Library; a fake XMLHttpRequest drives upload progress; a pretend backend answers fetch). Also run `npm run lint` and `npm run build` (the build does the TypeScript check).
+
+### Scripts
+
+- Docker: `start-windows.ps1` / `stop-windows.ps1`; Mac and Linux scripts share `scripts/docker-start.sh` and `scripts/docker-stop.sh`. The container is `short-video-editor` on `127.0.0.1:8000`, with `data/` mounted at `/app/data`.
+- Without Docker: `start-local.ps1` / `start-local.sh` build the page, `uv sync`, and start uvicorn on `127.0.0.1:8000`. They keep the process id in `.run/` (git-ignored), check the id is really the app before acting, refuse to start if port 8000 is busy, and only report "running" once the app answers. Messages go to `.run/backend.log` / `.run/backend-errors.log`.
+
+### Working notes (learned while building)
+
+- **The user's own files are in `data/`.** The user uses the app between features. When testing the real app, upload your own test files, delete only the ids you uploaded, and never clear `data/uploads`, `data/outputs` or `data/models`. Before stopping a running app or container, check whether the user started it, and ask.
+- **PowerShell 5.1 mangles quotes in arguments to programs.** Use `git commit -F <file>` for commit messages, `gh pr create --body-file <file>` for PR text, and script files instead of `python -c` or `sh -c` with quotes. `gh ... --jq` with quotes also breaks; pipe to `ConvertFrom-Json` instead.
+- **Starting the local app from a tool can hang the tool** (the hidden backend keeps the output pipe open). Run the start script with `Start-Process ... -RedirectStandardOutput <file> -PassThru` and `.WaitForExit()`, or in the background.
+- **Docker Desktop sometimes stops** on this PC; the start script then says "Docker is not running". A first `docker build` can also fail once on a network hiccup; building again works.
+- **Frontend test timing:** the "busy" state reaches the file list one render later, so tests check it with `waitFor`.
 
 ## Development process
 
@@ -60,11 +146,20 @@ When instructed to build a feature:
 3. Thoroughly test the feature with unit tests and integration tests, and fix any issues
 4. Submit a PR using your GitHub tools
 
+How this has been done for every feature so far:
+
+- **Jira:** site `ikramsworkspace-09a3afb7.atlassian.net`, project `NOED`. Move the issue to **In Progress** when starting (transition id `21`) and to **Done** when the PR is open (transition id `31`).
+- **Git:** start from an up-to-date `main` (check the previous PR is merged first), work on a branch named `feature/NOED-<n>-<short-name>`, and open a PR into `main` on `github.com/ikramkakaroffical-cpu/short-video-editor`. The user reviews and merges.
+- **Every feature:** test the real app both ways (with Docker and without), run the 3 code reviewers, and update this CLAUDE.md ("Current state") and the README in the same PR.
+- **Before committing:** check that no `.env`, `data/`, `.run/`, key or model files are staged.
+
 ## AI design
 
 When writing code to make calls to LLMs, use your llm-call skill to call the `claude-sonnet-5-5` model with the Anthropic Python SDK.
 You should use Structured Outputs so that the chat reply can be turned into an edit plan: the order of clips, the transition between each pair, the text items with their style and timing, and the music track.
 The AI never runs FFmpeg itself. It only returns the edit plan. The backend checks the plan and runs it.
+
+Note: the llm-call skill's example code uses `claude-opus-5-5`; for this project use `claude-sonnet-5-5` as stated above. The edit plan the chat must fill already exists (`EditPlan` in `main.py`, described under "How the video is made"); music still needs to be added to it (NOED-6).
 
 The user enters their own Claude API key on the first screen. Save it in the data/ folder on their PC. Never commit it and never log it.
 For development there is a CLAUDE_API_KEY in the .env file in the project root.
@@ -96,8 +191,8 @@ For development there is a CLAUDE_API_KEY in the .env file in the project root.
 - The backend should be in backend/ and be a uv project, using FastAPI.
 - The frontend should be in frontend/ and use Next.js.
 - There is no database and no sign in. This is a single user app on one PC.
-- The data/ folder holds uploads, outputs and the saved key. With Docker it is mounted into the container so it stays after a restart. Without Docker the backend uses the same folder directly. It is in .gitignore.
-- Consider statically building the frontend and serving it via FastAPI, if that will work.
+- The data/ folder holds uploads, outputs, the speech model and the saved key. With Docker it is mounted into the container so it stays after a restart. Without Docker the backend uses the same folder directly. It is in .gitignore.
+- The frontend is statically built (`output: "export"` in `frontend/next.config.ts`) and served by FastAPI, so the whole app is one program at one address.
 - The main page is split in two: the chat on the left half, the upload area and file list on the right half.
 - There should be scripts in scripts/ for the Docker way:
 
