@@ -1,0 +1,99 @@
+# Short Video Editor Project
+
+## Overview
+
+This is a local app that edits short videos for the user. It is for people who make TikTok, Reels and YouTube Shorts and do not have time to edit them.
+The user uploads clips and pictures, tells an AI chat what they want in normal words, and gets one finished video back.
+The app does three things: joins clips into one video with transitions, adds text or captions, and adds background music.
+Captions can be typed by the user, or made automatically from the voice in the video when the user asks for it.
+It only edits what the user uploads. It does not create new video.
+
+The user downloads the project from GitHub, runs it on their own PC, and adds their own Claude API key on the first screen.
+
+The current implementation is an empty project. Nothing is built yet.
+
+## Development process
+
+When instructed to build a feature:
+
+1. Use your Atlassian tools to read the feature instructions from Jira
+2. Develop the feature. Do not skip any step from the feature-dev 7 step process
+3. Thoroughly test the feature with unit tests and integration tests, and fix any issues
+4. Submit a PR using your GitHub tools
+
+## AI design
+
+When writing code to make calls to LLMs, use your llm-call skill to call the `claude-sonnet-5-5` model with the Anthropic Python SDK.
+You should use Structured Outputs so that the chat reply can be turned into an edit plan: the order of clips, the transition between each pair, the text items with their style and timing, and the music track.
+The AI never runs FFmpeg itself. It only returns the edit plan. The backend checks the plan and runs it.
+
+The user enters their own Claude API key on the first screen. Save it in the data/ folder on their PC. Never commit it and never log it.
+For development there is a CLAUDE_API_KEY in the .env file in the project root.
+
+## Video design
+
+- All video and audio work is done by FFmpeg, called from the backend.
+- Every output is an MP4 in the Shorts shape: 1080x1920, 30 fps, H.264 video, AAC audio.
+- Clips of other shapes are scaled and padded to fit. They are never stretched.
+- A picture becomes a 3 second clip by default.
+- Transitions use the FFmpeg xfade filter. Offer only these: none, fade, dissolve, slideleft, wipeleft.
+- Text is drawn by FFmpeg. Offer exactly three ready styles: Bold (large white text with a black outline, centre), Clean (white text on a dark bar, bottom), Highlight (dark text on a yellow box, top).
+- Captions from the voice: when the user asks for captions, the backend takes the audio of the finished cut and turns the speech into words with timings, using the faster-whisper Python package running on the user's PC. No audio is sent to any outside service and no second key is needed.
+- Voice captions use the same three ready styles as typed text. They are shown a few words at a time, in time with the voice.
+- The user can read and correct the caption words before the final video is made.
+- If the video has no speech, tell the user clearly and add no captions.
+- Music is mixed under the original sound at a lower volume and is cut to the length of the video.
+- The total video is short, about one minute at most. Reject uploads that would make it much longer.
+- Uploaded files go in data/uploads/ and finished videos go in data/outputs/.
+
+## Technical design
+
+- The app must run in two ways, and both must keep working after every feature: with Docker, and directly on the user's PC without Docker.
+- With Docker: the entire project is packaged into a Docker container. FFmpeg is installed inside the container, so the user does not install it.
+- Without Docker: the user installs Python with uv, Node.js and FFmpeg themselves. The same backend and frontend code is used, with no Docker-only paths or settings.
+- faster-whisper is a normal backend dependency, so it is installed with the backend in both ways. Use a small speech model so it runs on an ordinary PC without a graphics card. The model is downloaded the first time captions are used, so tell the user to wait that one time.
+- On start, the backend checks that FFmpeg can be found. If it is missing, the app shows a clear message telling the user to install it, instead of failing later.
+- The README must explain both ways step by step: what to install, how to start, how to stop, and where to open the app.
+- The backend should be in backend/ and be a uv project, using FastAPI.
+- The frontend should be in frontend/ and use Next.js.
+- There is no database and no sign in. This is a single user app on one PC.
+- The data/ folder holds uploads, outputs and the saved key. With Docker it is mounted into the container so it stays after a restart. Without Docker the backend uses the same folder directly. It is in .gitignore.
+- Consider statically building the frontend and serving it via FastAPI, if that will work.
+- The main page is split in two: the chat on the left half, the upload area and file list on the right half.
+- There should be scripts in scripts/ for the Docker way:
+
+```bash
+# Mac
+scripts/start-mac.sh    # Start
+scripts/stop-mac.sh     # Stop
+
+# Linux
+scripts/start-linux.sh
+scripts/stop-linux.sh
+
+# Windows
+scripts/start-windows.ps1
+scripts/stop-windows.ps1
+```
+
+- And scripts in scripts/ for the way without Docker:
+
+```bash
+# Mac and Linux
+scripts/start-local.sh
+scripts/stop-local.sh
+
+# Windows
+scripts/start-local.ps1
+scripts/stop-local.ps1
+```
+
+Backend available at http://localhost:8000 in both ways
+
+## Color Scheme
+
+- Background: `#0f1115`
+- Panel: `#181b22`
+- Accent Blue: `#4f8cff` (buttons and links)
+- Text: `#f2f4f8`
+- Gray Text: `#8a91a0`
