@@ -12,18 +12,27 @@ The user downloads the project from GitHub, runs it on their own PC, and adds th
 
 ## Current state
 
-Done: NOED-2 (Step 1: the app opens). What exists now:
+Done: NOED-2 (Step 1: the app opens) and NOED-3 (Step 2: the screen). What exists now:
 
 - First page: the user pastes their Claude API key. The backend checks it with Anthropic (`models.list`, free, no tokens) and saves it in `data/api_key.json`, so it is asked for only once. Keys with spaces or line breaks are refused. The full key is never logged or sent back to the page; the page only sees the last 4 characters.
-- Main page: chat on the left half, "Your files" on the right half. Both are placeholders ("Coming soon"). A "Change key" button lets the user replace or remove the key.
-- FFmpeg check on start: if FFmpeg is missing, the page shows a clear install message instead of the app.
-- Backend API (`backend/app/main.py`): `GET /api/status` (ffmpeg_found, ffmpeg_message, has_key, key_hint), `POST /api/key`, `DELETE /api/key`. The built frontend (`frontend/out/`) is served at `/`.
-- Backend files: `config.py` (paths), `key_store.py`, `key_check.py`, `ffmpeg_check.py`, `main.py` (`create_app()` factory, used by tests).
-- Frontend: one Next.js page (`frontend/app/page.tsx`) with components in `frontend/app/components/`; all backend calls go through `frontend/lib/api.ts`.
-- Tests: backend `cd backend && uv run pytest` (tests marked `live` call the real Anthropic API using the `.env` key); frontend `cd frontend && npm test` (Vitest + Testing Library).
+- Main page: chat on the left half, "Your files" on the right half, and a "Change key" button to replace or remove the key.
+- Chat half (`ChatPanel.tsx`): message list, typing box, Send (Enter sends, Shift+Enter is a new line). It is NOT connected to the AI yet: every message gets a fixed reply saying AI editing comes later. NOED-7 connects it.
+- Uploads half (`UploadPanel.tsx`): drag and drop or "Choose files", several at once, uploaded one after another with a progress bar each. The list shows a preview picture (music shows ♪), name, length, size and a Delete button, plus the total "Clips: 0:47 of 1:30". Uploads stay after a restart.
+- Upload rules (checked in the backend; the page gets the limits from `GET /api/uploads` and checks early too):
+  - Accepted: video MP4, MOV, WEBM, MKV; pictures JPG, JPEG, PNG, WEBP; music MP3, WAV, M4A (list in `backend/app/media.py`).
+  - Up to 500 MB per file (`MAX_UPLOAD_BYTES` in `config.py`). Too-big uploads are refused from the announced size, before the body is received.
+  - Clips plus pictures may total at most 90 s (`MAX_CLIP_SECONDS`). A picture counts as 3 s (`PICTURE_SECONDS`). Music does not count.
+  - ffprobe checks the real contents: a file must really be what its extension says (a video renamed .png is refused). Length comes from the file header, then from each stream, then by reading the file through.
+- Storage: each upload in `data/uploads/` is `<id>.<ext>` + `<id>.json` (original name, kind, seconds, size) + `<id>.thumb.jpg`. Ids are 12 random hex characters; the original name is only shown, never used as a path. A failed save removes all its pieces; cut-off `*.part` files are removed on start.
+- Important for NOED-4 (joining): the stored length is what the file says about itself. When rendering, cap the output length with FFmpeg's `-t` instead of trusting it.
+- FFmpeg check on start: needs both `ffmpeg` and `ffprobe`. If either is missing, the page shows a clear install message instead of the app.
+- Backend API (`backend/app/main.py`): `GET /api/status`, `POST /api/key`, `DELETE /api/key`, `GET /api/uploads` (files, clip_seconds, max_clip_seconds, accepted_extensions, max_upload_bytes), `POST /api/uploads` (one file per request, field `file`), `DELETE /api/uploads/{id}`, `GET /api/uploads/{id}/thumbnail`. The built frontend (`frontend/out/`) is served at `/`.
+- Backend files: `config.py` (paths and limits), `key_store.py`, `key_check.py`, `ffmpeg_check.py`, `media.py` (kinds, ffprobe lengths, thumbnails), `uploads.py` (`UploadStore`), `main.py` (`create_app()` factory, used by tests).
+- Frontend: one Next.js page (`frontend/app/page.tsx`) with components in `frontend/app/components/`; all backend calls go through `frontend/lib/api.ts` (uploads use XMLHttpRequest for progress); `frontend/lib/format.ts` formats lengths and sizes.
+- Tests: backend `cd backend && uv run pytest` (tests marked `live` call the real Anthropic API using the `.env` key; upload tests make tiny real media with FFmpeg in `tests/conftest.py`); frontend `cd frontend && npm test` (Vitest + Testing Library; a fake XMLHttpRequest drives upload progress).
 - Scripts: Mac and Linux Docker scripts share `scripts/docker-start.sh` and `scripts/docker-stop.sh`. The local scripts keep the backend's process id in `.run/` (git-ignored), check the id is really the app before acting, refuse to start if port 8000 is busy, and only report "running" once the app answers.
 
-Not built yet: uploads, chat and edit plan, FFmpeg editing, captions, music.
+Not built yet: chat connected to AI and the edit plan, joining clips, text, captions, music mixing, player and download.
 
 ## Development process
 

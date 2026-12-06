@@ -52,3 +52,65 @@ export async function saveKey(key: string): Promise<Status> {
 export async function deleteKey(): Promise<void> {
   await request("/api/key", { method: "DELETE" });
 }
+
+// --- Uploads ---
+
+export type UploadKind = "video" | "picture" | "music";
+
+export type UploadedFile = {
+  id: string;
+  name: string;
+  kind: UploadKind;
+  seconds: number;
+  size: number;
+  has_thumbnail: boolean;
+};
+
+export type UploadList = {
+  files: UploadedFile[];
+  clip_seconds: number;
+  max_clip_seconds: number;
+  // The backend's limits, so the page never keeps its own copy of them.
+  accepted_extensions: string[];
+  max_upload_bytes: number;
+};
+
+export async function listUploads(): Promise<UploadList> {
+  return (await request("/api/uploads")).json();
+}
+
+export async function deleteUpload(id: string): Promise<void> {
+  await request(`/api/uploads/${id}`, { method: "DELETE" });
+}
+
+export function thumbnailUrl(id: string): string {
+  return `/api/uploads/${id}/thumbnail`;
+}
+
+// Uses XMLHttpRequest instead of fetch, because only it reports upload progress.
+export function uploadFile(file: File, onProgress: (fraction: number) => void): Promise<UploadedFile> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/uploads");
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(event.loaded / event.total);
+    };
+    xhr.onerror = () => reject(new Error(BACKEND_DOWN));
+    xhr.onload = () => {
+      let body: { detail?: unknown } | null = null;
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        // Not JSON: handled below.
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && body) {
+        resolve(body as UploadedFile);
+      } else {
+        reject(new Error(typeof body?.detail === "string" ? body.detail : GENERIC_ERROR));
+      }
+    };
+    const form = new FormData();
+    form.append("file", file);
+    xhr.send(form);
+  });
+}
