@@ -1,0 +1,13 @@
+# Never put secrets or user files into the image
+.env
+data/
+
+# Built or installed on the fly
+.git/
+.run/
+**/node_modules/
+**/.next/
+frontend/out/
+backend/.venv/
+**/__pycache__/
+**/.pytest_cache/

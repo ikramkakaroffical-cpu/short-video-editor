@@ -1,0 +1,26 @@
+[project]
+name = "short-video-editor-backend"
+version = "0.1.0"
+description = "Backend for the Short Video Editor: serves the app and does all the work behind it."
+requires-python = ">=3.13"
+dependencies = [
+    "anthropic>=2.17.0",
+    "fastapi>=0.165.2",
+    "pydantic>=2.14.4",
+    "python-dotenv>=1.2.4",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = ["live: calls the real Anthropic API (needs CLAUDE_API_KEY in the project .env)"]
