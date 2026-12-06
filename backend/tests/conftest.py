@@ -48,6 +48,10 @@ def media(tmp_path_factory):
     _ffmpeg("-f", "lavfi", "-i", "testsrc=size=320x180:rate=25",
             "-f", "lavfi", "-i", "sine=frequency=330", "-t", "2",
             "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(files["wide_with_sound"]))
+    # A plain black picture: text drawn on it is easy to find by colour.
+    files["black_picture"] = folder / "black.png"
+    _ffmpeg("-f", "lavfi", "-i", "color=c=black:size=1080x1920", "-frames:v", "1",
+            str(files["black_picture"]))
     files["tall_silent"] = folder / "tall.mp4"
     _ffmpeg("-f", "lavfi", "-i", "testsrc=size=180x320:rate=24", "-t", "1.5",
             "-pix_fmt", "yuv420p", str(files["tall_silent"]))

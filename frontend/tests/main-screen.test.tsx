@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import ChatPanel from "@/app/components/ChatPanel";
 import UploadPanel from "@/app/components/UploadPanel";
+import { toTextItems } from "@/app/components/TextItemsEditor";
 import type { UploadedFile } from "@/lib/api";
 
 function json(body: unknown, status = 200) {
@@ -65,7 +66,7 @@ const IDLE: Job = { state: "idle", progress: 0, video: null, message: null };
 // `jobs` are the answers to "how far is the video?", given one after another.
 function fakeBackend(
   initial: UploadedFile[],
-  options: { deleteFails?: boolean; jobs?: Job[] } = {}
+  options: { deleteFails?: boolean; jobs?: Job[]; maxTextItems?: number } = {}
 ) {
   const files = [...initial];
   const jobs = [...(options.jobs ?? [])];
@@ -79,6 +80,9 @@ function fakeBackend(
       accepted_extensions: ACCEPTED,
       max_upload_bytes: 500 * 1024 * 1024,
       transitions: TRANSITIONS,
+      text_styles: ["bold", "clean", "highlight"],
+      max_text_chars: 80,
+      max_text_items: options.maxTextItems ?? 10,
     });
   };
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -181,6 +185,7 @@ describe("make video bar", () => {
     expect(JSON.parse(sent[1]!.body as string)).toEqual({
       clips: ["aaaaaaaaaaaa", "eeeeeeeeeeee"], // music left out
       transitions: ["wipeleft"],
+      texts: [],
       local_time: expect.stringMatching(/^\d{8}-\d{6}$/), // names the video by the user's clock
     });
     expect(screen.getByRole("button", { name: "Make video" })).toBeDisabled();
@@ -220,6 +225,78 @@ describe("make video bar", () => {
     fakeBackend([CLIP], { jobs: [{ state: "running", progress: 0.7, video: null, message: null }] });
     render(<UploadPanel />);
     expect(await screen.findByText("Making your video… 70%")).toBeInTheDocument();
+  });
+});
+
+describe("text on video", () => {
+  function sentPlan(fetchMock: ReturnType<typeof vi.fn>) {
+    const call = fetchMock.mock.calls.find(
+      ([url, init]) => url === "/api/video" && (init as RequestInit)?.method === "POST"
+    )!;
+    return JSON.parse((call[1] as RequestInit).body as string);
+  }
+
+  it("starts with no text, and offers the three ready styles", async () => {
+    fakeBackend([CLIP]);
+    render(<UploadPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "+ Add text" }));
+    const style = screen.getByLabelText("Style of text 1");
+    expect(within(style).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Bold (big, centre)", "Clean (dark bar, bottom)", "Highlight (yellow box, top)",
+    ]);
+  });
+
+  it("sends each text with its style and times; empty 'to' means until the end", async () => {
+    const { fetchMock } = fakeBackend([CLIP]);
+    render(<UploadPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "+ Add text" }));
+    await userEvent.type(screen.getByLabelText("Text 1"), "Day 1: 100%");
+    await userEvent.type(screen.getByLabelText("Text 1 ends at (seconds)"), "3");
+    await userEvent.click(screen.getByRole("button", { name: "+ Add text" }));
+    await userEvent.type(screen.getByLabelText("Text 2"), "Follow for more");
+    await userEvent.selectOptions(screen.getByLabelText("Style of text 2"), "highlight");
+    await userEvent.type(screen.getByLabelText("Text 2 starts at (seconds)"), "2.5");
+    await userEvent.click(screen.getByRole("button", { name: "Make video" }));
+
+    expect(sentPlan(fetchMock).texts).toEqual([
+      { text: "Day 1: 100%", style: "bold", start: 0, end: 3 },
+      { text: "Follow for more", style: "highlight", start: 2.5, end: null },
+    ]);
+  });
+
+  it("removes a text", async () => {
+    const { fetchMock } = fakeBackend([CLIP]);
+    render(<UploadPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "+ Add text" }));
+    await userEvent.type(screen.getByLabelText("Text 1"), "Gone soon");
+    await userEvent.click(screen.getByRole("button", { name: "Remove text 1" }));
+    expect(screen.queryByLabelText("Text 1")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Make video" }));
+    expect(sentPlan(fetchMock).texts).toEqual([]);
+  });
+
+  it("can't add more texts than the backend allows", async () => {
+    fakeBackend([CLIP], { maxTextItems: 2 });
+    render(<UploadPanel />);
+    const add = await screen.findByRole("button", { name: "+ Add text" });
+    await userEvent.click(add);
+    await userEvent.click(add);
+    expect(add).toBeDisabled();
+  });
+
+  it("refuses impossible times with a plain message (the browser's number box empties most)", () => {
+    const row = { key: 1, text: "Hi", style: "bold", from: "1e999", to: "" };
+    expect(() => toTextItems([row])).toThrow("Text times must be seconds");
+    expect(toTextItems([{ ...row, from: "" }])).toEqual([
+      { text: "Hi", style: "bold", start: 0, end: null },
+    ]);
+  });
+
+  it("limits each text to the backend's number of characters", async () => {
+    fakeBackend([CLIP]);
+    render(<UploadPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "+ Add text" }));
+    expect(screen.getByLabelText("Text 1")).toHaveAttribute("maxLength", "80");
   });
 });
 

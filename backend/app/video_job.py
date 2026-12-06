@@ -9,12 +9,14 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel
 
 from app.render import Clip, render
+from app.text import TextItem
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -47,16 +49,25 @@ class VideoMaker:
         with self._lock:
             return self._job.state == "running"
 
-    def start(self, clips: list[Clip], transitions: list[str], stamp: str | None = None) -> bool:
+    def start(
+        self,
+        clips: list[Clip],
+        transitions: list[str],
+        stamp: str | None = None,
+        texts: Sequence[TextItem] = (),
+    ) -> bool:
         """Start making a video. Returns False if one is already being made.
         `stamp` (like 20261206-153012) names the video after the user's own
-        clock; without it, this computer's clock is used."""
+        clock; without it, this computer's clock is used. `texts` must already
+        be checked (text.check_texts)."""
         with self._lock:
             if self._job.state == "running":
                 return False
             self._job = VideoJob(state="running")
         name = self._new_name(stamp if stamp and STAMP.fullmatch(stamp) else None)
-        threading.Thread(target=self._make, args=(clips, transitions, name), daemon=True).start()
+        threading.Thread(
+            target=self._make, args=(clips, transitions, texts, name), daemon=True
+        ).start()
         return True
 
     def video_path(self, name: str) -> Path | None:
@@ -72,10 +83,16 @@ class VideoMaker:
 
     # --- helpers ---
 
-    def _make(self, clips: list[Clip], transitions: list[str], name: str) -> None:
+    def _make(
+        self, clips: list[Clip], transitions: list[str], texts: Sequence[TextItem], name: str
+    ) -> None:
         partial = self.folder / f"{name}.part"
         try:
-            render(clips, transitions, partial, lambda fraction: self._update(progress=fraction))
+            render(
+                clips, transitions, partial,
+                lambda fraction: self._update(progress=fraction),
+                texts=texts,
+            )
             partial.replace(self.folder / name)
             self._update(state="done", progress=1.0, video=name)
         except Exception:

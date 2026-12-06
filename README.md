@@ -4,7 +4,7 @@ Edit TikToks, Reels and YouTube Shorts by chatting with AI. Upload your clips an
 
 It runs on your own PC. You use your own Claude API key, which is saved only on your PC.
 
-> **Status:** adding your Claude API key, uploading your files, and joining them into one tall video with transitions are built. The chat box is there, but AI editing is coming next.
+> **Status:** adding your Claude API key, uploading your files, joining them into one tall video with transitions, and adding text in three ready styles are built. The chat box is there, but AI editing is coming next.
 
 You can run the app in **two ways**. Pick one.
 
@@ -141,8 +141,21 @@ Uploaded files are kept in `data/uploads/` and stay there when you stop and rest
    | Wipe left | The next clip wipes across from the right |
 
    Each transition takes half a second.
-3. **Click "Make video".** A progress bar shows how far it has got. Short videos usually take a few seconds.
-4. When it says **"Your video is ready"**, click **Open video** to watch it in a new browser tab.
+3. **Add text (optional).** Under "Text on video", click **+ Add text**. For each text:
+   - Type your words (up to 80 characters).
+   - Pick a style:
+
+     | Style | Look | Where |
+     |---|---|---|
+     | Bold | Big white words with a black outline | Middle |
+     | Clean | White words on a dark bar | Bottom |
+     | Highlight | Dark words on a yellow box | Top |
+
+   - Set **from** and **to** in seconds of the finished video. Leave "from" empty to start at the beginning, and "to" empty to show it until the end.
+   - You can add up to 10 texts. Long text wraps onto up to 3 lines, and gets a bit smaller if needed.
+   - Emojis can't be shown; they appear as empty boxes.
+4. **Click "Make video".** A progress bar shows how far it has got. Short videos usually take a few seconds.
+5. When it says **"Your video is ready"**, click **Open video** to watch it in a new browser tab.
 
 What you get:
 
@@ -155,14 +168,20 @@ Finished videos are saved in `data/outputs/`, named by date and time, for exampl
 
 ## If something goes wrong
 
-- **"FFmpeg is needed"**: FFmpeg isn't installed, or your terminal can't find it. Install it (see above), reopen the terminal and start the app again. With Docker this can't happen.
+- **"FFmpeg is needed"**: FFmpeg isn't installed, your terminal can't find it, or it's a very small FFmpeg that can't draw text. Install it with the commands above (they install the full FFmpeg), reopen the terminal and start the app again. With Docker this can't happen.
 - **"This key was not accepted"**: the key is wrong or was deleted. Copy it again from the Anthropic console.
 - **"Can't connect"**: the app isn't running. Start it with the start script.
 - **"Adding this would make your clips … long"**: you've reached the 1:30 limit. Delete a clip, or use a shorter one.
 - **"This file couldn't be read"**: the file is damaged, or isn't really the kind its name says (for example, a video renamed to `.png`).
 - **"Your video is still being made"**: wait for the progress bar to finish before deleting files or making another video.
 - **"The video couldn't be made"**: try again. If it keeps happening, delete clips one by one to find a damaged one.
+- **"… is too long to fit on the video"**: shorten that text, or split it into two texts with different times.
+- **"… starts after the video ends"** or **"… must end after it starts"**: check the text's from and to seconds.
 - **Port 8000 is busy**: another program is using it. Stop that program, or stop an old copy of this app with the stop script.
+
+## Credits
+
+Text is drawn with the [Montserrat](https://github.com/JulietaUla/Montserrat) font (Bold), used under the SIL Open Font License. The licence is in `backend/app/fonts/OFL.txt`.
 
 ## For developers
 
