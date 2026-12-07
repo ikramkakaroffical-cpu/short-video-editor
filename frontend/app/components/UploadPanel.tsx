@@ -7,6 +7,8 @@ import {
   reorderUploads,
   thumbnailUrl,
   uploadFile,
+  type ChatOrder,
+  type ChatSettings,
   type UploadList,
   type UploadedFile,
 } from "@/lib/api";
@@ -16,6 +18,8 @@ import Timeline from "./Timeline";
 
 // The right half: your files (with a timeline of their lengths), then the
 // video settings and the Make video bar. Files can be dropped anywhere in this half.
+// An order from the chat puts the clips in its order first, then goes on to
+// the settings (MakeVideoBar), so the video is made in the new order.
 
 type Pending = { key: number; name: string; progress: number; error: string | null };
 
@@ -91,7 +95,12 @@ function DeleteButton(props: {
   );
 }
 
-export default function UploadPanel() {
+type Props = {
+  order?: ChatOrder | null; // the chat's latest order
+  onSettingsChange?: (settings: ChatSettings) => void;
+};
+
+export default function UploadPanel({ order = null, onSettingsChange }: Props) {
   const [list, setList] = useState<UploadList | null>(null);
   const [pending, setPending] = useState<Pending[]>([]);
   const [listError, setListError] = useState<string | null>(null);
@@ -100,6 +109,8 @@ export default function UploadPanel() {
   const inputRef = useRef<HTMLInputElement>(null);
   const queue = useRef(Promise.resolve()); // uploads run one at a time, in order
   const latestRequest = useRef(0); // so an older, slower list answer can't win
+  const [barOrder, setBarOrder] = useState<ChatOrder | null>(null); // passed on after reordering
+  const followedOrder = useRef(0); // each order is followed once
 
   // Reloads the list. Returns an error message, or null if it worked.
   async function refresh(): Promise<string | null> {
@@ -118,6 +129,31 @@ export default function UploadPanel() {
       .then(setList)
       .catch((e: Error) => setListError(e.message));
   }, []);
+
+  // An order from the chat: put the clips in its order (every clip once, music
+  // last), then pass it on. If reordering fails, stop: the error is shown and
+  // no video is made in the wrong order.
+  useEffect(() => {
+    if (!order || !list || order.id === followedOrder.current) return;
+    followedOrder.current = order.id;
+    const clipIds = list.files.filter((f) => f.kind !== "music").map((f) => f.id);
+    const songIds = list.files.filter((f) => f.kind === "music").map((f) => f.id);
+    const wanted = (order.edit?.clip_order ?? []).filter((id) => clipIds.includes(id));
+    const ordered = [...wanted, ...clipIds.filter((id) => !wanted.includes(id))];
+    const follow = async () => {
+      if (ordered.join() !== clipIds.join()) {
+        try {
+          setList(await reorderUploads([...ordered, ...songIds]));
+          setListError(null);
+        } catch (e) {
+          setListError((e as Error).message);
+          return;
+        }
+      }
+      setBarOrder(order);
+    };
+    follow();
+  }, [order, list]);
 
   // A file dropped anywhere else on the page (e.g. on the chat) would make the
   // browser open it and leave the app. Ignore such drops instead.
@@ -342,7 +378,15 @@ export default function UploadPanel() {
         )}
       </div>
 
-      {list && <MakeVideoBar clips={clips} settings={list} onBusyChange={setVideoBusy} />}
+      {list && (
+        <MakeVideoBar
+          clips={clips}
+          settings={list}
+          onBusyChange={setVideoBusy}
+          order={barOrder}
+          onSettingsChange={onSettingsChange}
+        />
+      )}
     </section>
   );
 }

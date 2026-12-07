@@ -10,6 +10,10 @@ import {
   startVideo,
   videoUrl,
   type CaptionJob,
+  type ChatOrder,
+  type ChatSettings,
+  type ClipPlan,
+  type TextItem,
   type UploadList,
   type UploadedFile,
   type VideoJob,
@@ -18,11 +22,12 @@ import { formatDuration, videoSeconds } from "@/lib/format";
 import { usePolling } from "@/lib/usePolling";
 import CaptionsEditor, { toCaptionRows, type CaptionRow } from "./CaptionsEditor";
 import MusicPicker from "./MusicPicker";
-import TextItemsEditor, { toTextItems, type TextRow } from "./TextItemsEditor";
+import TextItemsEditor, { newTextRow, toTextItems, type TextRow } from "./TextItemsEditor";
 
 // The video settings in tabs (text, captions, music, transition) and a bar that
 // always shows the video's length and the Make video button. Joins the clips
-// and pictures in list order. (Later the chat will fill in the same settings.)
+// and pictures in list order. The chat fills in the same settings (order), and
+// is told what they are now (onSettingsChange).
 
 // Friendly names for the styles the backend offers: in the menu, and short on
 // the tab (keep in step with TRANSITIONS in backend/app/render.py; a new one
@@ -50,9 +55,43 @@ type Props = {
   clips: UploadedFile[]; // clips and pictures, in order (no music)
   settings: UploadList; // the backend's transitions, text styles and limits
   onBusyChange: (busy: boolean) => void;
+  order?: ChatOrder | null; // the chat's latest order, already in the new clip order
+  onSettingsChange?: (settings: ChatSettings) => void;
 };
 
-export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
+// The settings a video is made from (besides the clips and captions).
+type Choice = {
+  transition: string;
+  textRows: TextRow[];
+  songId: string;
+  musicLevel: string;
+  captionStyle: string;
+};
+
+/** Text rows the user can see and change, from the chat's text items. */
+function textRowsFrom(items: TextItem[]): TextRow[] {
+  return items.map((item) => ({
+    ...newTextRow(item.style),
+    text: item.text,
+    from: String(item.start),
+    to: item.end === null ? "" : String(item.end),
+  }));
+}
+
+/** The text items for the chat; a row with impossible times is left out. */
+function textsForChat(rows: TextRow[]): TextItem[] {
+  return rows.flatMap((row) => {
+    try {
+      return toTextItems([row]);
+    } catch {
+      return [];
+    }
+  });
+}
+
+export default function MakeVideoBar({
+  clips, settings, onBusyChange, order = null, onSettingsChange,
+}: Props) {
   const [tab, setTab] = useState<Tab>("text");
   const [transition, setTransition] = useState("fade");
   const [textRows, setTextRows] = useState<TextRow[]>([]);
@@ -71,13 +110,16 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
 
   const running = job?.state === "running";
   const listening = isListening(captionJob);
-  const plan = {
+  const planWith = (style: string): ClipPlan => ({
     clips: clips.map((c) => c.id),
-    transitions: Array(Math.max(0, clips.length - 1)).fill(transition),
-  };
+    transitions: Array(Math.max(0, clips.length - 1)).fill(style),
+  });
+  const plan = planWith(transition);
   // Captions only fit the clips and transitions they were found for.
-  const captionsStale =
-    captionRows.length > 0 && captionJob !== null && clipsKey(captionJob) !== clipsKey(plan);
+  const captionsFit = (clipPlan: ClipPlan) =>
+    captionJob === null || clipsKey(captionJob) === clipsKey(clipPlan);
+  const captionsStale = captionRows.length > 0 && !captionsFit(plan);
+  const captionsReady = captionRows.length > 0 && !captionsStale;
   // Shown in whole seconds cut down (19.6 s -> 0:19), the way video players show it.
   const length = videoSeconds(
     clips.map((c) => c.seconds),
@@ -112,10 +154,10 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
   usePolling(running, getVideoJob, onVideoAnswer, setError);
   usePolling(listening, getCaptionJob, onCaptionAnswer, setError);
 
-  async function findWords() {
+  async function findWords(clipPlan = plan) {
     setError(null);
     try {
-      const started = await findCaptions(plan);
+      const started = await findCaptions(clipPlan);
       setCaptionRows([]); // only now: a refused search keeps the user's corrections
       setCaptionJob(started);
     } catch (e) {
@@ -123,22 +165,68 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
     }
   }
 
-  async function make() {
+  // Uses the settings on screen, or the ones the chat just chose (they are not
+  // on screen until the next render).
+  async function make(choice: Choice = { transition, textRows, songId, musicLevel, captionStyle }) {
     setError(null);
     try {
+      const clipPlan = planWith(choice.transition);
       const captions =
-        captionRows.length && !captionsStale
+        captionRows.length && captionsFit(clipPlan)
           ? {
-              style: captionStyle,
+              style: choice.captionStyle,
               lines: captionRows.map(({ text, start, end }) => ({ text, start, end })),
             }
           : undefined;
-      const music = songId ? { id: songId, volume: musicLevel } : undefined;
-      setJob(await startVideo({ ...plan, texts: toTextItems(textRows), captions, music }));
+      const music = choice.songId ? { id: choice.songId, volume: choice.musicLevel } : undefined;
+      setJob(await startVideo({ ...clipPlan, texts: toTextItems(choice.textRows), captions, music }));
     } catch (e) {
       setError((e as Error).message);
     }
   }
+
+  // Tell the chat what the settings are now.
+  useEffect(() => {
+    onSettingsChange?.({
+      transition,
+      texts: textsForChat(textRows),
+      music: songId ? { id: songId, volume: musicLevel } : null,
+      caption_style: captionStyle,
+      captions_ready: captionsReady,
+    });
+  }, [transition, textRows, songId, musicLevel, captionStyle, captionsReady, onSettingsChange]);
+
+  // An order from the chat, followed once: show its settings, then make the
+  // video or find the words with them.
+  const followedOrder = useRef(0);
+  useEffect(() => {
+    if (!order || order.id === followedOrder.current) return;
+    followedOrder.current = order.id;
+    const edit = order.edit;
+    const choice: Choice = {
+      transition: edit?.transition ?? transition,
+      textRows: edit?.texts ? textRowsFrom(edit.texts) : textRows,
+      songId: edit?.remove_music ? "" : (edit?.music?.id ?? songId),
+      musicLevel: edit?.music?.volume ?? musicLevel,
+      captionStyle: edit?.caption_style ?? captionStyle,
+    };
+    const follow = async () => {
+      setTransition(choice.transition);
+      setTextRows(choice.textRows);
+      setChosenSong(choice.songId);
+      setMusicLevel(choice.musicLevel);
+      setCaptionStyle(choice.captionStyle);
+      if (order.action === "find_captions") {
+        setTab("captions"); // so the user sees the words appear and can check them
+        await findWords(planWith(choice.transition));
+      } else if (order.action === "make_video") {
+        await make(choice);
+      }
+    };
+    follow();
+    // Runs only for a new order; the settings it reads are the ones on screen now.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [order]);
 
   // A captions message the user must see even while another tab is open:
   // no speech, a failure, or captions left out because the clips changed.
@@ -225,7 +313,7 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
             styles={settings.text_styles}
             stale={captionsStale}
             canFind={clips.length > 0}
-            onFind={findWords}
+            onFind={() => findWords()}
             disabled={running}
           />
         )}
@@ -269,7 +357,7 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
           <button
             type="button"
             className="button"
-            onClick={make}
+            onClick={() => make()}
             disabled={running || listening || clips.length === 0}
           >
             Make video

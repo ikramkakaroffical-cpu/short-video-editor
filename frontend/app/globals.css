@@ -307,6 +307,16 @@ progress {
   border-bottom-left-radius: 4px;
 }
 
+/* A note on what couldn't be done, and "Thinking…": quieter than a reply. */
+.message.note,
+.message.thinking {
+  color: var(--gray);
+}
+
+.message.error {
+  color: var(--error);
+}
+
 .message.from-you {
   align-self: flex-end;
   background: var(--accent);

@@ -177,6 +177,52 @@ export async function startVideo(plan: EditPlan): Promise<VideoJob> {
   return response.json();
 }
 
+// --- The chat ---
+
+export type ChatTurn = { role: "user" | "assistant"; content: string };
+
+// What the settings are now, so the chat changes only what the user asks.
+export type ChatSettings = {
+  transition: string;
+  texts: TextItem[];
+  music: MusicChoice | null;
+  caption_style: string;
+  captions_ready: boolean; // captions were found and still fit the clips
+};
+
+// Settings the chat wants changed; null means "keep it as it is".
+// The backend has already checked them.
+export type ChatEdit = {
+  clip_order: string[] | null; // every clip and picture, in the new order
+  transition: string | null;
+  texts: TextItem[] | null; // the full new list; [] removes all text
+  music: MusicChoice | null;
+  remove_music: boolean;
+  caption_style: string | null;
+};
+
+export type ChatAction = "none" | "make_video" | "find_captions";
+
+export type ChatReply = {
+  reply: string;
+  edit: ChatEdit | null;
+  action: ChatAction;
+  note: string | null; // why something could not be done, in plain words
+};
+
+// What the chat asks the right half to do, once: apply the settings, then
+// the action. The id tells one order from the next.
+export type ChatOrder = { id: number; edit: ChatEdit | null; action: ChatAction };
+
+export async function sendChat(messages: ChatTurn[], current: ChatSettings): Promise<ChatReply> {
+  const response = await request("/api/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages, current }),
+  });
+  return response.json();
+}
+
 export function videoUrl(name: string): string {
   return `/api/videos/${name}`;
 }

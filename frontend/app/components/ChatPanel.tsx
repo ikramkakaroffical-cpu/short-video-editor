@@ -1,27 +1,59 @@
 "use client";
 
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { sendChat, type ChatReply, type ChatSettings, type ChatTurn } from "@/lib/api";
 
-// The chat half. It looks and works like a chat, but is not connected to the
-// AI yet: that happens in a later step (Jira NOED-7).
+// The chat half. The user's words go to Claude (through the backend), which
+// answers with a reply and the settings to change. The right half applies
+// them and makes the video or finds the words (onReply).
+// The conversation is kept until the page is refreshed.
 
-type Message = { from: "you" | "app"; text: string };
+type Message = { from: "you" | "app"; text: string; kind?: "note" | "error" };
 
 const WELCOME =
   "Hi! Upload your clips, pictures and music in Your files. Then tell me how you want your video to look.";
-const NOT_YET =
-  "Got it. I can't edit videos yet: AI editing arrives in a later step of this app.";
 
-export default function ChatPanel() {
+type Props = {
+  current: ChatSettings; // what the settings are now
+  onReply: (reply: ChatReply) => void;
+};
+
+export default function ChatPanel({ current, onReply }: Props) {
   const [messages, setMessages] = useState<Message[]>([{ from: "app", text: WELCOME }]);
+  const [history, setHistory] = useState<ChatTurn[]>([]); // what Claude has seen
   const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const listRef = useRef<HTMLOListElement>(null);
 
-  function send(event?: FormEvent) {
+  // Keep the newest message in view.
+  useEffect(() => {
+    const list = listRef.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [messages, sending]);
+
+  async function send(event?: FormEvent) {
     event?.preventDefault();
     const text = draft.trim();
-    if (!text) return;
-    setMessages((m) => [...m, { from: "you", text }, { from: "app", text: NOT_YET }]);
+    if (!text || sending) return;
+    setMessages((m) => [...m, { from: "you", text }]);
     setDraft("");
+    setSending(true);
+    const turns: ChatTurn[] = [...history, { role: "user", content: text }];
+    try {
+      const answer = await sendChat(turns, current);
+      const shown: Message[] = [{ from: "app", text: answer.reply }];
+      if (answer.note) shown.push({ from: "app", text: answer.note, kind: "note" });
+      setMessages((m) => [...m, ...shown]);
+      // Claude also sees the note next time, so it knows what didn't happen.
+      const said = answer.note ? `${answer.reply}\n(${answer.note})` : answer.reply;
+      setHistory([...turns, { role: "assistant", content: said }]);
+      onReply(answer);
+    } catch (e) {
+      // Not added to the history, so the user can simply send it again.
+      setMessages((m) => [...m, { from: "app", text: (e as Error).message, kind: "error" }]);
+    } finally {
+      setSending(false);
+    }
   }
 
   // Enter sends; Shift+Enter makes a new line.
@@ -37,12 +69,17 @@ export default function ChatPanel() {
       <header className="panel-header">
         <h2>Chat</h2>
       </header>
-      <ol className="messages" aria-live="polite">
+      <ol className="messages" aria-live="polite" ref={listRef}>
         {messages.map((message, i) => (
-          <li key={i} className={`message from-${message.from}`}>
+          <li
+            key={i}
+            className={`message from-${message.from}${message.kind ? ` ${message.kind}` : ""}`}
+            role={message.kind === "error" ? "alert" : undefined}
+          >
             {message.text}
           </li>
         ))}
+        {sending && <li className="message from-app thinking">Thinking…</li>}
       </ol>
       <form className="chat-form" onSubmit={send}>
         <label htmlFor="chat-input" className="visually-hidden">
@@ -56,7 +93,7 @@ export default function ChatPanel() {
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={handleKeyDown}
         />
-        <button type="submit" className="button" disabled={!draft.trim()}>
+        <button type="submit" className="button" disabled={!draft.trim() || sending}>
           Send
         </button>
       </form>

@@ -2,9 +2,10 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import ChatPanel from "@/app/components/ChatPanel";
+import MainScreen from "@/app/components/MainScreen";
 import UploadPanel from "@/app/components/UploadPanel";
 import { toTextItems } from "@/app/components/TextItemsEditor";
-import type { UploadedFile } from "@/lib/api";
+import type { ChatReply, ChatSettings, UploadedFile } from "@/lib/api";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -76,8 +77,14 @@ const CAPTIONS_IDLE: CaptionJobAnswer = {
   clips: [], transitions: [],
 };
 
-// A pretend backend for the list, order, delete, video and captions calls.
-// `jobs` / `captionJobs` are the answers to "how is it going?", one after another.
+// A chat answer: a reply that changes nothing, unless given.
+function chatReply(answer: Partial<ChatReply> = {}): ChatReply {
+  return { reply: "Hi!", edit: null, action: "none", note: null, ...answer };
+}
+
+// A pretend backend for the list, order, delete, video, captions and chat calls.
+// `jobs` / `captionJobs` are the answers to "how is it going?", one after another;
+// `chat` the chat's answers (a string is an error message), one after another.
 function fakeBackend(
   initial: UploadedFile[],
   options: {
@@ -86,11 +93,14 @@ function fakeBackend(
     captionJobs?: CaptionJobAnswer[];
     findFails?: boolean;
     maxTextItems?: number;
+    chat?: (ChatReply | string)[];
+    chatWaitsFor?: Promise<void>;
   } = {}
 ) {
   const files = [...initial];
   const jobs = [...(options.jobs ?? [])];
   const captionJobs = [...(options.captionJobs ?? [])];
+  const chat = [...(options.chat ?? [])];
   let job = IDLE;
   let captionJob = CAPTIONS_IDLE;
   const listing = () => {
@@ -137,6 +147,11 @@ function fakeBackend(
       const body = JSON.parse(init!.body as string);
       captionJob = { ...CAPTIONS_IDLE, state: "preparing", clips: body.clips, transitions: body.transitions };
       return json(captionJob, 202);
+    }
+    if (url === "/api/chat" && method === "POST") {
+      await options.chatWaitsFor;
+      const answer = chat.shift() ?? chatReply();
+      return typeof answer === "string" ? json({ detail: answer }, 400) : json(answer);
     }
     if (url.startsWith("/api/uploads/") && method === "DELETE") {
       if (options.deleteFails) {
@@ -290,24 +305,19 @@ describe("layout: timeline, video length, tabs", () => {
   });
 });
 
+const START: ChatSettings = {
+  transition: "fade", texts: [], music: null, caption_style: "clean", captions_ready: false,
+};
+
 describe("chat half", () => {
   it("shows a welcome message", () => {
-    render(<ChatPanel />);
+    render(<ChatPanel current={START} onReply={() => {}} />);
     expect(screen.getByText(/Upload your clips/)).toBeInTheDocument();
   });
 
-  it("shows the user's message and explains editing comes later", async () => {
-    render(<ChatPanel />);
-    await userEvent.type(screen.getByLabelText("Message"), "Add a title please");
-    await userEvent.click(screen.getByRole("button", { name: "Send" }));
-
-    expect(screen.getByText("Add a title please")).toBeInTheDocument();
-    expect(screen.getByText(/AI editing arrives in a later step/)).toBeInTheDocument();
-    expect(screen.getByLabelText("Message")).toHaveValue("");
-  });
-
   it("sends with Enter, and Shift+Enter makes a new line", async () => {
-    render(<ChatPanel />);
+    fakeBackend([]);
+    render(<ChatPanel current={START} onReply={() => {}} />);
     const box = screen.getByLabelText("Message");
     await userEvent.type(box, "line one{Shift>}{Enter}{/Shift}line two");
     expect(box).toHaveValue("line one\nline two");
@@ -317,8 +327,209 @@ describe("chat half", () => {
   });
 
   it("does not send an empty message", () => {
-    render(<ChatPanel />);
+    render(<ChatPanel current={START} onReply={() => {}} />);
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+});
+
+describe("the chat does the work", () => {
+  const SECOND: UploadedFile = { ...CLIP, id: "cccccccccccc", name: "sunset.png", kind: "picture", seconds: 3 };
+
+  function renderPage() {
+    render(<MainScreen keyHint="…abcd" onChangeKey={() => {}} />);
+  }
+
+  async function say(text: string) {
+    await userEvent.type(screen.getByLabelText("Message"), text);
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  }
+
+  function calls(fetchMock: ReturnType<typeof vi.fn>, url: string, method: string) {
+    return fetchMock.mock.calls
+      .map(([u, init], index) => ({ u, init: init as RequestInit | undefined, index }))
+      .filter(({ u, init }) => u === url && (init?.method ?? "GET") === method)
+      .map(({ init, index }) => ({ body: JSON.parse((init!.body as string) ?? "null"), index }));
+  }
+
+  it("shows Claude's reply to a question and changes nothing", async () => {
+    const { fetchMock } = fakeBackend([CLIP], {
+      chat: [chatReply({ reply: "I can join clips, add text, captions and music." })],
+    });
+    renderPage();
+    await screen.findByText("beach.mp4");
+    await say("What can you do?");
+    expect(await screen.findByText("I can join clips, add text, captions and music.")).toBeInTheDocument();
+    expect(screen.getByText("What can you do?")).toBeInTheDocument();
+    expect(calls(fetchMock, "/api/video", "POST")).toHaveLength(0);
+    expect(calls(fetchMock, "/api/uploads/order", "PUT")).toHaveLength(0);
+  });
+
+  it("sends the current settings, and shows Thinking… with Send off while it waits", async () => {
+    let answer = () => {};
+    const { fetchMock } = fakeBackend([CLIP, SONG], {
+      chatWaitsFor: new Promise<void>((resolve) => (answer = resolve)),
+    });
+    renderPage();
+    await openTab("Transition");
+    await userEvent.selectOptions(screen.getByLabelText("Between clips"), "wipeleft");
+    await openTab("Music");
+    await userEvent.selectOptions(screen.getByLabelText("Song"), SONG.id);
+    await say("Make it shorter");
+
+    expect(screen.getByText("Thinking…")).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Message"), "more");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(calls(fetchMock, "/api/chat", "POST")[0].body).toEqual({
+      messages: [{ role: "user", content: "Make it shorter" }],
+      current: {
+        transition: "wipeleft",
+        texts: [],
+        music: { id: SONG.id, volume: "medium" },
+        caption_style: "clean",
+        captions_ready: false,
+      },
+    });
+    await act(async () => answer());
+    expect(await screen.findByText("Hi!")).toBeInTheDocument();
+    expect(screen.queryByText("Thinking…")).not.toBeInTheDocument();
+  });
+
+  it("remembers the conversation, with notes, until the page is refreshed", async () => {
+    const { fetchMock } = fakeBackend([CLIP], {
+      chat: [
+        chatReply({ reply: "Sure, here it is.", note: "I couldn't apply that: Each text can be up to 80 characters." }),
+        chatReply({ reply: "Okay." }),
+      ],
+    });
+    renderPage();
+    await screen.findByText("beach.mp4");
+    await say("Add a very long title");
+    expect(await screen.findByText(/Each text can be up to 80 characters/)).toBeInTheDocument();
+    await say("Shorter then");
+    await screen.findByText("Okay.");
+    expect(calls(fetchMock, "/api/chat", "POST")[1].body.messages).toEqual([
+      { role: "user", content: "Add a very long title" },
+      {
+        role: "assistant",
+        content: "Sure, here it is.\n(I couldn't apply that: Each text can be up to 80 characters.)",
+      },
+      { role: "user", content: "Shorter then" },
+    ]);
+  });
+
+  it("shows a problem in plain words and leaves it out of the conversation", async () => {
+    const { fetchMock } = fakeBackend([CLIP], {
+      chat: ["Claude is busy right now. Please wait a minute and try again."],
+    });
+    renderPage();
+    await screen.findByText("beach.mp4");
+    await say("Make it fade");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Claude is busy right now");
+    await say("Make it fade");
+    await screen.findByText("Hi!");
+    expect(calls(fetchMock, "/api/chat", "POST")[1].body.messages).toEqual([
+      { role: "user", content: "Make it fade" },
+    ]);
+  });
+
+  it("fills in the settings, puts the clips in order, then makes the video", async () => {
+    const { fetchMock } = fakeBackend([CLIP, SECOND, SONG], {
+      chat: [
+        chatReply({
+          reply: "Sunset first, a dissolve, a title and quiet music. Making it now.",
+          edit: {
+            clip_order: [SECOND.id, CLIP.id],
+            transition: "dissolve",
+            texts: [{ text: "Summer trip", style: "highlight", start: 0, end: 4.5 }],
+            music: { id: SONG.id, volume: "quiet" },
+            remove_music: false,
+            caption_style: null,
+          },
+          action: "make_video",
+        }),
+      ],
+    });
+    renderPage();
+    await screen.findByText("beach.mp4");
+    await say("Sunset first, dissolve, title Summer trip, quiet music, make it");
+
+    await waitFor(() => expect(calls(fetchMock, "/api/video", "POST")).toHaveLength(1));
+    const [reorder] = calls(fetchMock, "/api/uploads/order", "PUT");
+    const [video] = calls(fetchMock, "/api/video", "POST");
+    expect(reorder.body.ids).toEqual([SECOND.id, CLIP.id, SONG.id]); // music stays last
+    expect(reorder.index).toBeLessThan(video.index); // the order is saved first
+    expect(video.body).toEqual({
+      clips: [SECOND.id, CLIP.id],
+      transitions: ["dissolve"],
+      texts: [{ text: "Summer trip", style: "highlight", start: 0, end: 4.5 }],
+      music: { id: SONG.id, volume: "quiet" },
+      local_time: expect.stringMatching(/^\d{8}-\d{6}$/),
+    });
+
+    // The settings are on screen, so the user can see and change them.
+    expect(screen.getByRole("tab", { name: /^Transition\s*Dissolve$/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Text\s*1$/ })).toBeInTheDocument();
+    expect(screen.getByLabelText("Text 1")).toHaveValue("Summer trip");
+    const names = screen.getAllByText(/beach\.mp4|sunset\.png/).map((el) => el.textContent);
+    expect(names).toEqual(["sunset.png", "beach.mp4"]);
+    // Followed once: no second video.
+    await screen.findByText(/Making it now/);
+    expect(calls(fetchMock, "/api/video", "POST")).toHaveLength(1);
+  });
+
+  it("removes the music and all text when asked", async () => {
+    const { fetchMock } = fakeBackend([CLIP, SONG], {
+      chat: [
+        chatReply({
+          edit: {
+            clip_order: [CLIP.id], transition: null, texts: [], music: null,
+            remove_music: true, caption_style: null,
+          },
+          action: "make_video",
+        }),
+      ],
+    });
+    renderPage();
+    await openTab("Music");
+    await userEvent.selectOptions(screen.getByLabelText("Song"), SONG.id);
+    await openTab("Text");
+    await userEvent.click(screen.getByRole("button", { name: "+ Add text" }));
+    await userEvent.type(screen.getByLabelText("Text 1"), "Old title");
+    await say("No music and no text, make it");
+
+    await waitFor(() => expect(calls(fetchMock, "/api/video", "POST")).toHaveLength(1));
+    const [video] = calls(fetchMock, "/api/video", "POST");
+    expect(video.body.texts).toEqual([]);
+    expect(video.body.music).toBeUndefined();
+    expect(video.body.transitions).toEqual([]); // one clip, no joins
+    expect(calls(fetchMock, "/api/uploads/order", "PUT")).toHaveLength(0); // already in order
+  });
+
+  it("starts finding the words and opens Captions, but makes no video", async () => {
+    const { fetchMock } = fakeBackend([CLIP, SECOND], {
+      chat: [
+        chatReply({
+          reply: "Listening for the words now. Check them, then tell me to make it.",
+          edit: {
+            clip_order: null, transition: "none", texts: null, music: null,
+            remove_music: false, caption_style: "bold",
+          },
+          action: "find_captions",
+        }),
+      ],
+    });
+    renderPage();
+    await screen.findByText("beach.mp4");
+    await say("Add captions in bold");
+
+    await waitFor(() => expect(calls(fetchMock, "/api/captions", "POST")).toHaveLength(1));
+    expect(calls(fetchMock, "/api/captions", "POST")[0].body).toEqual({
+      clips: [CLIP.id, SECOND.id],
+      transitions: ["none"],
+    });
+    expect(screen.getByRole("tab", { name: /^Captions/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByLabelText("Caption style")).toHaveValue("bold");
+    expect(calls(fetchMock, "/api/video", "POST")).toHaveLength(0);
   });
 });
 
