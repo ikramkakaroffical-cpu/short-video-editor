@@ -55,7 +55,7 @@ export default function TextItemsEditor({ rows, onChange, styles, maxChars, maxI
   }
 
   return (
-    <fieldset className="text-items" disabled={disabled}>
+    <fieldset className="settings-fieldset" disabled={disabled}>
       <legend className="visually-hidden">Text on video</legend>
       {rows.map((row, i) => (
         <div key={row.key} className="text-row">
@@ -67,7 +67,7 @@ export default function TextItemsEditor({ rows, onChange, styles, maxChars, maxI
             value={row.text}
             onChange={(e) => change(row.key, { text: e.target.value })}
           />
-          <div className="text-row-controls">
+          <div className="row-controls">
             <select
               aria-label={`Style of text ${i + 1}`}
               value={row.style}

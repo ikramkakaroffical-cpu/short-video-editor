@@ -15,7 +15,7 @@ import MakeVideoBar from "./MakeVideoBar";
 import Timeline from "./Timeline";
 
 // The right half: your files (with a timeline of their lengths), then the
-// video settings and the Make video bar. Files can be dropped anywhere on the list.
+// video settings and the Make video bar. Files can be dropped anywhere in this half.
 
 type Pending = { key: number; name: string; progress: number; error: string | null };
 
@@ -38,10 +38,16 @@ function problemWith(file: File, limits: UploadList | null): string | null {
   return null;
 }
 
-/** "Video, 0:15, 24 MB" — what a file is, how long, and how big. */
+// How each kind of file is named, and its icon when it has no preview picture.
+const KINDS = {
+  video: { name: "Video", icon: "▶" },
+  picture: { name: "Picture", icon: "▶" },
+  music: { name: "Music", icon: "♪" },
+};
+
+/** "Video, 0:15, 24 MB": what a file is, how long, and how big. */
 function describe(file: UploadedFile): string {
-  const kind = { video: "Video", picture: "Picture", music: "Music" }[file.kind];
-  return `${kind}, ${formatDuration(file.seconds)}, ${formatSize(file.size)}`;
+  return `${KINDS[file.kind].name}, ${formatDuration(file.seconds)}, ${formatSize(file.size)}`;
 }
 
 /** One uploaded file: its preview, name and details, then its buttons. */
@@ -54,7 +60,7 @@ function FileRow({ file, children }: { file: UploadedFile; children: ReactNode }
         <img className="thumb" src={thumbnailUrl(file.id)} alt="" draggable={false} />
       ) : (
         <span className="thumb icon" aria-hidden="true">
-          {file.kind === "music" ? "♪" : "▶"}
+          {KINDS[file.kind].icon}
         </span>
       )}
       <span className="file-info">
@@ -92,9 +98,6 @@ export default function UploadPanel() {
   const [dragging, setDragging] = useState(false);
   const [videoBusy, setVideoBusy] = useState(false); // a video is being made
   const inputRef = useRef<HTMLInputElement>(null);
-  // True while something on this page is being dragged (not a file from outside),
-  // so dropping it back onto the list can't upload it again.
-  const draggingFromPage = useRef(false);
   const queue = useRef(Promise.resolve()); // uploads run one at a time, in order
   const latestRequest = useRef(0); // so an older, slower list answer can't win
 
@@ -114,6 +117,20 @@ export default function UploadPanel() {
     listUploads()
       .then(setList)
       .catch((e: Error) => setListError(e.message));
+  }, []);
+
+  // A file dropped anywhere else on the page (e.g. on the chat) would make the
+  // browser open it and leave the app. Ignore such drops instead.
+  useEffect(() => {
+    const ignoreFileDrop = (event: globalThis.DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    };
+    window.addEventListener("dragover", ignoreFileDrop);
+    window.addEventListener("drop", ignoreFileDrop);
+    return () => {
+      window.removeEventListener("dragover", ignoreFileDrop);
+      window.removeEventListener("drop", ignoreFileDrop);
+    };
   }, []);
 
   // The files that are joined into the video: clips and pictures, in list order.
@@ -174,9 +191,11 @@ export default function UploadPanel() {
     }
   }
 
-  // Only files dragged in from outside the page (e.g. from the desktop) are uploaded.
+  // Only real files (e.g. from the desktop) are uploaded. Things dragged on the
+  // page itself carry no files: previews can't be dragged (draggable={false}),
+  // and text or links are not files.
   function isFileFromOutside(event: DragEvent): boolean {
-    return !draggingFromPage.current && Array.from(event.dataTransfer.types).includes("Files");
+    return Array.from(event.dataTransfer.types).includes("Files");
   }
 
   function handleDragOver(event: DragEvent) {
@@ -202,10 +221,11 @@ export default function UploadPanel() {
 
   return (
     <section
-      className="panel uploads"
+      className={`panel uploads${dragging ? " dragging" : ""}`}
       aria-label="Your files"
-      onDragStart={() => (draggingFromPage.current = true)}
-      onDragEnd={() => (draggingFromPage.current = false)}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
     >
       <header className="panel-header">
         <h2>Your files</h2>
@@ -220,6 +240,7 @@ export default function UploadPanel() {
           multiple
           accept={list?.accepted_extensions.join(",")}
           className="visually-hidden"
+          tabIndex={-1} // the visible "Add files" / "Choose files" buttons open it
           aria-label="Choose files to upload"
           onChange={(e) => {
             addFiles(e.target.files);
@@ -238,12 +259,7 @@ export default function UploadPanel() {
         </p>
       )}
 
-      <div
-        className={`files${dragging ? " dragging" : ""}`}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
-      >
+      <div className="files">
         {empty ? (
           <div className="empty-files">
             <p className="empty-title">No files yet.</p>

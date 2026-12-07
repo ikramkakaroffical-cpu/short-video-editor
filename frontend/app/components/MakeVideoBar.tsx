@@ -24,25 +24,27 @@ import TextItemsEditor, { toTextItems, type TextRow } from "./TextItemsEditor";
 // always shows the video's length and the Make video button. Joins the clips
 // and pictures in list order. (Later the chat will fill in the same settings.)
 
-// Friendly names for the styles the backend offers (keep in step with
-// TRANSITIONS in backend/app/render.py; a new one shows its raw name).
-const LABELS: Record<string, string> = {
-  none: "No transition (straight cut)",
-  fade: "Fade",
-  dissolve: "Dissolve",
-  slideleft: "Slide left",
-  wipeleft: "Wipe left",
+// Friendly names for the styles the backend offers: in the menu, and short on
+// the tab (keep in step with TRANSITIONS in backend/app/render.py; a new one
+// shows its raw name).
+const TRANSITION_NAMES: Record<string, { label: string; short: string }> = {
+  none: { label: "No transition (straight cut)", short: "Cut" },
+  fade: { label: "Fade", short: "Fade" },
+  dissolve: { label: "Dissolve", short: "Dissolve" },
+  slideleft: { label: "Slide left", short: "Slide" },
+  wipeleft: { label: "Wipe left", short: "Wipe" },
 };
-const SHORT_LABELS: Record<string, string> = { none: "Cut", slideleft: "Slide", wipeleft: "Wipe" };
 
-const TABS = ["text", "captions", "music", "transition"] as const;
-type Tab = (typeof TABS)[number];
-const TAB_NAMES: Record<Tab, string> = {
-  text: "Text",
-  captions: "Captions",
-  music: "Music",
-  transition: "Transition",
-};
+const TABS = [
+  { id: "text", name: "Text" },
+  { id: "captions", name: "Captions" },
+  { id: "music", name: "Music" },
+  { id: "transition", name: "Transition" },
+] as const;
+type Tab = (typeof TABS)[number]["id"];
+
+const CAPTIONS_LEFT_OUT =
+  "Captions will be left out because your clips changed. Open Captions and find the words again.";
 
 type Props = {
   clips: UploadedFile[]; // clips and pictures, in order (no music)
@@ -138,19 +140,41 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
     }
   }
 
-  // A small hint on each tab showing what is set there.
+  // A captions message the user must see even while another tab is open:
+  // no speech, a failure, or captions left out because the clips changed.
+  const captionNotice =
+    captionJob?.state === "no_speech" || captionJob?.state === "failed"
+      ? captionJob.message
+      : captionsStale
+        ? CAPTIONS_LEFT_OUT
+        : null;
+
+  // A small hint on each tab showing what is set there ("!" needs attention).
   const hints: Record<Tab, string | null> = {
     text: textRows.length ? String(textRows.length) : null,
-    captions: listening ? "…" : captionRows.length && !captionsStale ? String(captionRows.length) : null,
+    captions: listening
+      ? "…"
+      : captionNotice
+        ? "!"
+        : captionRows.length
+          ? String(captionRows.length)
+          : null,
     music: songId ? "On" : null,
-    transition: SHORT_LABELS[transition] ?? LABELS[transition] ?? transition,
+    transition: TRANSITION_NAMES[transition]?.short ?? transition,
   };
 
-  // Left/right arrow keys move between tabs.
+  // Left/right arrow keys move between tabs; Home and End go to the first and last.
   function handleTabKey(event: KeyboardEvent) {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    const step = event.key === "ArrowRight" ? 1 : -1;
-    const next = TABS[(TABS.indexOf(tab) + step + TABS.length) % TABS.length];
+    const at = TABS.findIndex((t) => t.id === tab);
+    const moves: Record<string, number> = {
+      ArrowRight: (at + 1) % TABS.length,
+      ArrowLeft: (at - 1 + TABS.length) % TABS.length,
+      Home: 0,
+      End: TABS.length - 1,
+    };
+    if (!(event.key in moves)) return;
+    event.preventDefault(); // don't also scroll the tab strip or the page
+    const next = TABS[moves[event.key]].id;
     setTab(next);
     tabRefs.current[next]?.focus();
   }
@@ -158,28 +182,29 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
   return (
     <div className="make-video">
       <div className="tabs" role="tablist" aria-label="Video settings" onKeyDown={handleTabKey}>
-        {TABS.map((t) => (
+        {TABS.map(({ id, name }) => (
           <button
-            key={t}
+            key={id}
             ref={(el) => {
-              tabRefs.current[t] = el;
+              tabRefs.current[id] = el;
             }}
             type="button"
             role="tab"
-            id={`tab-${t}`}
-            aria-selected={tab === t}
-            aria-controls={`panel-${t}`}
-            tabIndex={tab === t ? 0 : -1}
-            className="tab"
-            onClick={() => setTab(t)}
+            id={`tab-${id}`}
+            aria-selected={tab === id}
+            aria-controls="settings-panel"
+            tabIndex={tab === id ? 0 : -1}
+            className={`tab${hints[id] === "!" ? " needs-attention" : ""}`}
+            onClick={() => setTab(id)}
           >
-            {TAB_NAMES[t]}
-            {hints[t] && <span className="tab-hint">{hints[t]}</span>}
+            {name}
+            {hints[id] && <span className="tab-hint">{hints[id]}</span>}
           </button>
         ))}
       </div>
 
-      <div className="tab-panel" role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+      {/* One panel for all tabs: it shows the open tab's settings. */}
+      <div className="tab-panel" role="tabpanel" id="settings-panel" aria-labelledby={`tab-${tab}`}>
         {tab === "text" && (
           <TextItemsEditor
             rows={textRows}
@@ -226,7 +251,7 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
             >
               {settings.transitions.map((t) => (
                 <option key={t} value={t}>
-                  {LABELS[t] ?? t}
+                  {TRANSITION_NAMES[t]?.label ?? t}
                 </option>
               ))}
             </select>
@@ -260,8 +285,13 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
             <progress value={job.progress} max={1} aria-label="Making your video" />
           </div>
         )}
+        {captionNotice && tab !== "captions" && (
+          <p className={captionJob?.state === "failed" ? "error small" : "small"} role="alert">
+            {captionNotice}
+          </p>
+        )}
         {job?.state === "done" && job.video && (
-          <p className="small ready">
+          <p className="small">
             Your video is ready.{" "}
             <a href={videoUrl(job.video)} target="_blank" rel="noreferrer">
               Open video

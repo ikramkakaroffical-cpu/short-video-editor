@@ -23,7 +23,7 @@ export default function MusicPicker({
   songs, songId, onSongChange, level, onLevelChange, levels, disabled,
 }: Props) {
   return (
-    <fieldset className="text-items" disabled={disabled}>
+    <fieldset className="settings-fieldset" disabled={disabled}>
       <legend className="visually-hidden">Music</legend>
       {songs.length === 0 ? (
         <p className="hint">

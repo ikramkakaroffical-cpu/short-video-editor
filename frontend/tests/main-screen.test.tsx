@@ -201,6 +201,20 @@ describe("layout: timeline, video length, tabs", () => {
     expect(screen.getByRole("tab", { name: /^Music/ })).toHaveTextContent("MusicOn");
   });
 
+  it("Home and End go to the first and last tab, and every tab points at a real panel", async () => {
+    fakeBackend([CLIP]);
+    render(<UploadPanel />);
+    const text = await screen.findByRole("tab", { name: /^Text/ });
+    text.focus();
+    await userEvent.keyboard("{End}");
+    expect(screen.getByRole("tab", { name: /^Transition/ })).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{Home}");
+    expect(text).toHaveAttribute("aria-selected", "true");
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(document.getElementById(tab.getAttribute("aria-controls")!)).not.toBeNull();
+    }
+  });
+
   it("moves between tabs with the left and right arrow keys", async () => {
     fakeBackend([CLIP]);
     render(<UploadPanel />);
@@ -235,22 +249,37 @@ describe("layout: timeline, video length, tabs", () => {
     expect(await screen.findByLabelText("Uploading dropped.mp4")).toBeInTheDocument();
   });
 
-  it("does not upload anything dragged from the page itself, like a preview", async () => {
+  it("does not upload things dragged on the page itself (previews, text, links)", async () => {
     fakeBackend([CLIP]);
     const { container } = render(<UploadPanel />);
     await screen.findByText("beach.mp4");
-    const preview = container.querySelector("img.thumb")!;
-    expect(preview).toHaveAttribute("draggable", "false");
-
-    // Even if a browser still starts a drag from the page and offers the
-    // picture as a file, dropping it on the list must do nothing.
+    // Previews can't be dragged at all, so they can't be dropped back in.
+    expect(container.querySelector("img.thumb")).toHaveAttribute("draggable", "false");
+    // Text or a link dragged on the page carries no files: nothing is uploaded.
     const area = container.querySelector(".files")!;
-    const picture = new File(["jpeg"], "thumbnail.jpg", { type: "image/jpeg" });
-    fireEvent.dragStart(preview);
-    fireEvent.drop(area, { dataTransfer: { types: ["Files"], files: [picture] } });
-    fireEvent.dragEnd(preview);
-    expect(screen.queryByLabelText("Uploading thumbnail.jpg")).not.toBeInTheDocument();
+    fireEvent.drop(area, { dataTransfer: { types: ["text/plain", "text/uri-list"], files: [] } });
     expect(FakeXHR.sent).toHaveLength(0);
+  });
+
+  it("accepts a file dropped anywhere in the files half, e.g. on the timeline", async () => {
+    fakeBackend([CLIP]);
+    const { container } = render(<UploadPanel />);
+    await screen.findByText("beach.mp4");
+    const timeline = container.querySelector(".timeline")!;
+    const file = new File(["video bytes"], "on-timeline.mp4", { type: "video/mp4" });
+    fireEvent.drop(timeline, { dataTransfer: { types: ["Files"], files: [file] } });
+    expect(await screen.findByLabelText("Uploading on-timeline.mp4")).toBeInTheDocument();
+  });
+
+  it("a file dropped elsewhere on the page doesn't make the browser leave the app", async () => {
+    fakeBackend([CLIP]);
+    render(<UploadPanel />);
+    await screen.findByText("beach.mp4");
+    // fireEvent returns false when the drop was prevented (the browser won't open the file).
+    const opened = fireEvent.drop(document.body, {
+      dataTransfer: { types: ["Files"], files: [new File(["x"], "a.mp4")] },
+    });
+    expect(opened).toBe(false);
   });
 
   it("with no files: a big choose-files area and no small Add files button", async () => {
@@ -579,6 +608,34 @@ describe("captions from the voice", () => {
     await userEvent.click(screen.getByRole("button", { name: "Find the words again" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("refresh the page");
     expect(screen.getByLabelText("Caption 2")).toHaveValue("Welcome to my");
+  });
+
+  it("shows a captions failure in the bottom bar while another tab is open", async () => {
+    fakeBackend([SPEECH], {
+      captionJobs: [CAPTIONS_IDLE, {
+        ...CAPTIONS_IDLE, state: "failed", message: "Finding the words didn't work. Please try again.",
+      }],
+    });
+    render(<UploadPanel />);
+    await openTab("Captions");
+    await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
+    await openTab("Music"); // the user looks elsewhere while it works
+    expect(await screen.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(
+      "Finding the words didn't work"
+    );
+    expect(screen.getByRole("tab", { name: /^Captions/ })).toHaveTextContent("Captions!");
+  });
+
+  it("warns in the bottom bar that captions will be left out after the clips change", async () => {
+    const TWO_FOUND = { ...FOUND, clips: ["ffffffffffff", "aaaaaaaaaaaa"], transitions: ["fade"] };
+    fakeBackend([SPEECH, CLIP], { captionJobs: [CAPTIONS_IDLE, TWO_FOUND] });
+    render(<UploadPanel />);
+    await openTab("Captions");
+    await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
+    await screen.findByLabelText("Caption 1", {}, { timeout: 3000 });
+    await openTab("Transition");
+    await userEvent.selectOptions(screen.getByLabelText("Between clips"), "dissolve");
+    expect(screen.getByRole("alert")).toHaveTextContent("Captions will be left out");
   });
 
   it("can't make the video or delete files while listening", async () => {

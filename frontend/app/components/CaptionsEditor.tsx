@@ -47,7 +47,7 @@ export default function CaptionsEditor({
   }
 
   return (
-    <fieldset className="text-items" disabled={disabled}>
+    <fieldset className="settings-fieldset" disabled={disabled}>
       <legend className="visually-hidden">Captions from the voice</legend>
       <div className="row-controls">
         <select
