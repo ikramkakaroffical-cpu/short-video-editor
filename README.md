@@ -16,15 +16,16 @@ It runs on your own PC. You use your own Claude API key, which is saved only on 
 
 ## Before you start
 
-**1. Get the project onto your PC.** On this GitHub page, click the green **Code** button, then **Download ZIP**. Unzip it somewhere easy, like your Desktop. (If you use Git: `git clone https://github.com/ikramkakaroffical-cpu/short-video-editor.git`.)
+**1. Get the project onto your PC.** On this GitHub page, click the green **Code** button, then **Download ZIP**. Unzip it somewhere easy, like your Desktop. Unzipping often makes a folder inside a folder: the project folder is the one that has `scripts`, `backend` and `frontend` in it. (If you use Git: `git clone https://github.com/ikramkakaroffical-cpu/short-video-editor.git`.)
 
-**2. Get a Claude API key.** Sign in at https://console.anthropic.com, add some credit under **Billing**, then make a key under **API keys** (https://console.anthropic.com/settings/keys). Copy it; you'll paste it into the app later. The chat uses a little credit each time you send a message.
+**2. Get a Claude API key.** Sign in at https://console.anthropic.com and add some credit under **Billing** (you need a payment card; a few dollars is plenty to start). Then make a key under **API keys** (https://console.anthropic.com/settings/keys). It starts with `sk-ant-` and is **shown only once**, so copy it straight away and keep it somewhere safe; you'll paste it into the app later. Saving it in the app costs nothing; the chat uses a little credit each time you send a message.
 
-**3. Open a terminal in the project folder.** All the commands below are typed there.
+**3. Open a terminal in the project folder.** A terminal is the window where you type commands. All the commands below are typed (or pasted) there, followed by Enter.
 
 | Computer | How |
 |---|---|
-| Windows | Open the unzipped folder in File Explorer, right-click an empty space and choose **Open in Terminal** |
+| Windows 11 | Open the project folder in File Explorer, right-click an empty space and choose **Open in Terminal** |
+| Windows 10 | Open the project folder in File Explorer, click the address bar at the top, type `powershell` and press Enter |
 | Mac | Open **Terminal**, type `cd ` (with a space), drag the folder onto the window, press Enter |
 | Linux | Right-click inside the folder and choose **Open in Terminal** |
 
@@ -39,9 +40,13 @@ It runs on your own PC. You use your own Claude API key, which is saved only on 
 
 ## Way 1: With Docker
 
-**Install** Docker Desktop from https://www.docker.com/products/docker-desktop/ (Linux users can install Docker Engine instead). Start it and wait until it says it is running. You don't need anything else.
+**Install** Docker Desktop from https://www.docker.com/products/docker-desktop/. You don't need anything else.
 
-**Start** the app (the first start builds it and takes a few minutes; later starts are quick):
+- On Windows, if the installer asks to turn on **WSL 2** or to restart the PC, say yes and restart.
+- Open Docker Desktop, accept the terms (you can skip signing in), and wait until it says the engine is **running**. It must be open whenever you use the app.
+- Linux users can install Docker Engine instead; then put `sudo` in front of the start and stop commands.
+
+**Start** the app by pasting the line for your computer (the first start builds the app and takes a few minutes; later starts are quick):
 
 | Computer | Command |
 |---|---|
@@ -49,9 +54,11 @@ It runs on your own PC. You use your own Claude API key, which is saved only on 
 | Mac | `bash scripts/start-mac.sh` |
 | Linux | `bash scripts/start-linux.sh` |
 
+When it says **Short Video Editor is running**, you can close the terminal: the app keeps running.
+
 **Open** http://localhost:8000 in your browser.
 
-**Stop** the app when you are done:
+**Stop** the app when you are done (open a terminal in the project folder again):
 
 | Computer | Command |
 |---|---|
@@ -71,11 +78,11 @@ Then jump to [Your first video](#your-first-video).
    - Windows: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
    - Mac and Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`
    - More ways: https://docs.astral.sh/uv/getting-started/installation/
-2. **Node.js**, version 20 or newer: download the **LTS** version from https://nodejs.org/
+2. **Node.js**, version 20 or newer: download the **LTS** version from https://nodejs.org/, run the installer and keep the normal choices.
 3. **FFmpeg** (it does the video work):
-   - Windows: `winget install Gyan.FFmpeg`
-   - Mac: `brew install ffmpeg` (needs Homebrew from https://brew.sh)
-   - Linux (Ubuntu/Debian): `sudo apt install ffmpeg`
+   - Windows: `winget install Gyan.FFmpeg` (if `winget` isn't found, download the "release full" build from https://www.gyan.dev/ffmpeg/builds/ and follow its instructions)
+   - Mac: `brew install ffmpeg`. This needs Homebrew: paste the line from https://brew.sh into the terminal first, then do the "Next steps" it prints.
+   - Linux: `sudo apt install ffmpeg` on Ubuntu/Debian, or your system's package manager on others.
 
 **Close the terminal and open a new one** in the project folder, then check each program answers with a version number:
 
@@ -85,6 +92,8 @@ node --version
 ffmpeg -version
 ```
 
+If one says "not recognized" or "command not found", open a new terminal and try again; if it still fails, install that program again.
+
 **Start** the app (the first start downloads what it needs and takes a few minutes):
 
 | Computer | Command |
@@ -92,9 +101,11 @@ ffmpeg -version
 | Windows | `powershell -ExecutionPolicy Bypass -File scripts\start-local.ps1` |
 | Mac and Linux | `bash scripts/start-local.sh` |
 
+When it says **Short Video Editor is running**, you can close the terminal: the app keeps running.
+
 **Open** http://localhost:8000 in your browser.
 
-**Stop** the app when you are done:
+**Stop** the app when you are done (open a terminal in the project folder again):
 
 | Computer | Command |
 |---|---|
@@ -116,11 +127,15 @@ The same for both ways, once the app is open at http://localhost:8000:
 
 That's it. Your key, uploads and videos stay in the project's `data/` folder when you stop the app.
 
-Stuck? The [full guide](docs/GUIDE.md#if-something-goes-wrong) explains every message the app can show. The most common ones:
+## Trouble?
 
+The [full guide](docs/GUIDE.md#if-something-goes-wrong) explains every message the app can show. The most common ones:
+
+- **"Docker is not running"**: open Docker Desktop, wait until it says running, then run the start command again.
+- **"The build failed"** (the first Docker start): often a short internet hiccup. Run the start command again.
 - **"This site can't be reached"** in the browser: the app isn't running. Run the start command again.
-- **Port 8000 is busy**: another copy of the app (or another program) is running. Run the stop command, then start again.
-- **"FFmpeg is needed"** (Way 2 only): FFmpeg isn't installed or the terminal can't find it. Install it, open a new terminal and start again.
+- **"Port 8000 is already in use"** (or "Is something else using port 8000?"): another program, or another copy of the app, is using the app's address. Run the stop command, then start again.
+- **"… is not installed"** or **"FFmpeg is needed"** (Way 2 only): that program isn't installed, or the terminal can't find it yet. Install it, open a new terminal and start again.
 
 ---
 

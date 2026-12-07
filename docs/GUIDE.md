@@ -33,7 +33,7 @@ What you can upload:
 | Kind | File types | Notes |
 |---|---|---|
 | Video clips | MP4, MOV, WEBM, MKV | |
-| Pictures | JPG, PNG, WEBP | Each picture becomes 3 seconds of video |
+| Pictures | JPG, JPEG, PNG, WEBP | Each picture becomes 3 seconds of video |
 | Music | MP3, WAV, M4A | Doesn't count towards the length limit |
 
 - Each file can be up to **500 MB**.
@@ -132,7 +132,7 @@ Every finished video is also kept in `data/outputs/`, named by date and time, fo
 - **"The video couldn't be made"**: try again. If it keeps happening, delete clips one by one to find a damaged one.
 - **"… is too long to fit on the video"**: shorten that text, or split it into two texts with different times.
 - **"… starts after the video ends"** or **"… must end after it starts"**: check the text's from and to seconds.
-- **Port 8000 is busy**: another program is using it. Stop that program, or stop an old copy of this app with the stop script.
+- **Port 8000 is busy** ("already in use"): another program, or an old copy of this app, is using the app's address. Stop that program, or run this app's stop script, then start again.
 
 - **"We couldn't hear any speech in your video"**: the clips have no talking (or it's too quiet), so no captions are added.
 - **"The speech model couldn't be downloaded"**: the first time needs internet. Check your connection and click Find the words again.
