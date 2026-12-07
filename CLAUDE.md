@@ -27,7 +27,7 @@ Done and merged into `main` (one PR each):
 | NOED-7 | Step 7: the chat does the work (Claude fills the settings, then makes the video or finds the words) | #10 |
 | NOED-9 | Step 8: watch and download (player window, Save video) | #11 |
 | — | Friendlier chat (asked by the user; no Jira issue) | #12 |
-| NOED-10 | Step 9: share it (short newcomer README, full guide in `docs/GUIDE.md`, MIT licence) | #13 |
+| NOED-10 | Step 9: share it (short newcomer README, full guide in `docs/GUIDE.md`, MIT licence) | #14 |
 
 Still to build, in this order (each needs the one before). The user chose to do NOED-10 (the guide) before these, so each of them must also update the README and `docs/GUIDE.md`:
 
@@ -52,7 +52,7 @@ NOED-1 is the project summary, not a build step. There is no NOED-8. The full Ji
 9. **PR #10 (NOED-7):** the chat does the work: Claude (Structured Outputs) fills the settings; the page applies them, then makes the video or finds the words.
 10. **PR #11 (NOED-9):** the player window with Save video; the newest video stays after a refresh.
 11. **PR #12 (no Jira, asked by the user):** friendlier chat: warm and lively, but short and simple ("How you talk" in the prompt), waiting lines, softer notes.
-12. **PR #13 (NOED-10):** the public guide: a short README for newcomers (download the ZIP, get a key, open a terminal, Way 1 with Docker, Way 2 without, your first video, "Trouble?"), every detail moved to `docs/GUIDE.md`, an MIT `LICENSE`. Tested by downloading the branch ZIP from GitHub into a scratch folder and following the README word for word, both ways, to a saved video. No demo video: the user decided the README is enough for now.
+12. **PR #14 (NOED-10):** the public guide: a short README for newcomers (download the ZIP, get a key, open a terminal, Way 1 with Docker, Way 2 without, your first video, "Trouble?"), every detail moved to `docs/GUIDE.md`, an MIT `LICENSE`. Tested by downloading the branch ZIP from GitHub into a scratch folder and following the README word for word, both ways, to a saved video. No demo video: the user decided the README is enough for now.
 13. **Next:** NOED-12, NOED-13, NOED-14 (planned with the user to make the app much more powerful). From here on the user wants to build in autonomous mode (Ralph loop + YOLO), see "Working in autonomous mode".
 
 ### What the user sees
