@@ -13,6 +13,10 @@ from pydantic import BaseModel
 
 from app import key_check
 from app.caption_job import CaptionFinder, CaptionJob
+from app.chat import (
+    MAX_HISTORY, MAX_MESSAGE_CHARS, Action, ChatError, ChatTurn, CurrentSettings, Planner,
+    ask_claude, build_system_prompt,
+)
 from app.captions import Caption, check_captions
 from app.config import (
     FRONTEND_DIR, KEY_FILE, MAX_CLIP_SECONDS, MAX_UPLOAD_BYTES, OUTPUTS_DIR, UPLOADS_DIR,
@@ -94,7 +98,7 @@ class MusicPlan(BaseModel):
 
 class EditPlan(ClipPlan):
     """What to make: the clips and transitions, any text to show on top, any
-    captions, and any background music. The chat will fill in the same plan later."""
+    captions, and any background music. The chat fills in the same settings."""
 
     texts: list[TextItem] = []
     captions: CaptionPlan | None = None
@@ -105,6 +109,38 @@ class MakeVideoRequest(EditPlan):
     # The user's own date and time (like 20261206-153012), used in the video's
     # name. In Docker the backend's clock is UTC, so the page sends its own.
     local_time: str | None = None
+
+
+class ChatRequest(BaseModel):
+    messages: list[ChatTurn]  # the conversation so far; the last one is the user's new message
+    current: CurrentSettings = CurrentSettings()
+
+
+class ChatEdit(BaseModel):
+    """Checked settings for the page to apply. None means "keep it as it is"."""
+
+    clip_order: list[str] | None = None  # every clip and picture id, once
+    transition: str | None = None
+    texts: list[TextItem] | None = None
+    music: MusicPlan | None = None
+    remove_music: bool = False
+    caption_style: str | None = None
+
+
+class ChatReply(BaseModel):
+    reply: str
+    edit: ChatEdit | None  # None when nothing should change
+    action: Action  # what the page does next
+    note: str | None = None  # why something asked for could not be done
+
+
+def full_order(asked: list[str] | None, clip_ids: list[str]) -> list[str] | None:
+    """Claude's clip order made safe: unknown or repeated ids are dropped, and any
+    clip it left out is added at the end, so a clip can never go missing."""
+    if asked is None:
+        return None
+    order = list(dict.fromkeys(i for i in asked if i in clip_ids))
+    return order + [i for i in clip_ids if i not in order]
 
 
 BUSY_MESSAGE = "Your video is still being made. Please wait until it is finished."
@@ -141,6 +177,7 @@ def create_app(
     video_maker: VideoMaker | None = None,
     caption_finder: CaptionFinder | None = None,
     frontend_dir: Path = FRONTEND_DIR,
+    planner: Planner = ask_claude,
 ) -> FastAPI:
     store = key_store or KeyStore(KEY_FILE)
     uploads = upload_store or UploadStore(UPLOADS_DIR)
@@ -359,6 +396,87 @@ def create_app(
             if not finder.start(body.clips, clips, body.transitions):
                 raise HTTPException(409, LISTENING_MESSAGE)
         return finder.status()
+
+    @app.post("/api/chat")
+    def chat(body: ChatRequest) -> ChatReply:
+        """Ask Claude to turn the user's words into settings, and check them.
+        This never starts a job: the page applies the settings, then uses
+        Make video or Find the words as usual, with all their checks."""
+        key = store.load()
+        if key is None:
+            raise HTTPException(400, "Please add your Claude API key first.")
+        last = body.messages[-1] if body.messages else None
+        if last is None or last.role != "user" or not last.content.strip():
+            raise HTTPException(400, "Please type a message.")
+        if len(body.messages[-1].content) > MAX_MESSAGE_CHARS:
+            raise HTTPException(400, f"Please keep your message under {MAX_MESSAGE_CHARS} characters.")
+
+        files = uploads.list()
+        clip_ids = [f.id for f in files if f.kind != "music"]
+        current = body.current
+        if current.transition not in TRANSITIONS:
+            current.transition = "fade"
+
+        def seconds_for(order: list[str], transition: str) -> float:
+            """The video's length from the saved clip lengths (no need to open the files)."""
+            clips = []
+            for upload_id in order:
+                upload, path = find_upload(upload_id, {"video", "picture"}, CLIP_MISSING_MESSAGE)
+                clips.append(Clip(path=path, kind=upload.kind, seconds=upload.seconds, has_audio=False))
+            return total_seconds(clips, [transition] * (len(order) - 1))
+
+        history = body.messages[-MAX_HISTORY:]
+        while history[0].role != "user":  # Claude's conversation must start with the user
+            history = history[1:]
+        try:
+            system = build_system_prompt(files, current, seconds_for(clip_ids, current.transition))
+            answer = planner(key, system, history)
+        except ChatError as error:
+            raise HTTPException(error.status_code, str(error)) from None
+
+        action = answer.action
+        note = None
+        if action != "none" and not clip_ids:
+            action, note = "none", "Please upload a clip or picture first."
+
+        # While a video is being made or the words are being found, change
+        # nothing: the screen must keep matching the work in progress.
+        wants_change = action != "none" or answer != answer.model_copy(
+            update=dict(clip_order=None, transition=None, texts=None, music=None,
+                        remove_music=False, caption_style=None)
+        )
+        if wants_change and (maker.is_running() or finder.is_running()):
+            busy = BUSY_MESSAGE if maker.is_running() else LISTENING_MESSAGE
+            return ChatReply(reply=answer.reply, edit=None, action="none", note=f"Nothing was changed. {busy}")
+
+        # Check the settings with the same rules as Make video.
+        order = full_order(answer.clip_order, clip_ids)
+        transition = answer.transition or current.transition
+        try:
+            edit = ChatEdit(
+                clip_order=order,
+                transition=answer.transition,
+                remove_music=answer.remove_music,
+                caption_style=answer.caption_style,
+            )
+            if answer.texts is not None:
+                items = [TextItem(**t.model_dump()) for t in answer.texts]
+                edit.texts = check_texts(items, seconds_for(order or clip_ids, transition)) if items else []
+            elif current.texts and (order or transition != current.transition):
+                # A new order or transition can change the length: the texts kept must still fit.
+                check_texts(current.texts, seconds_for(order or clip_ids, transition))
+            if answer.music is not None:
+                edit.music = MusicPlan(id=answer.music.id, volume=answer.music.volume)
+                load_music(edit.music)
+        except (ValueError, HTTPException) as error:
+            detail = error.detail if isinstance(error, HTTPException) else str(error)
+            return ChatReply(
+                reply=answer.reply, edit=None, action="none",
+                note=f"I couldn't apply that: {detail}",
+            )
+
+        changed = edit != ChatEdit()
+        return ChatReply(reply=answer.reply, edit=edit if changed else None, action=action, note=note)
 
     @app.get("/api/videos/{name}")
     def get_video(name: str) -> FileResponse:
