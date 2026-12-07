@@ -4,7 +4,7 @@ Edit TikToks, Reels and YouTube Shorts by chatting with AI. Upload your clips an
 
 It runs on your own PC. You use your own Claude API key, which is saved only on your PC.
 
-> **Status:** adding your Claude API key, uploading your files, joining them into one tall video with transitions, adding text in three ready styles, captions made from the voice, background music, and editing by chatting with Claude are built. A player and download button for the finished video come next.
+> **Status:** adding your Claude API key, uploading your files, joining them into one tall video with transitions, adding text in three ready styles, captions made from the voice, background music, and editing by chatting with Claude are built. The finished video plays in the app, with a button to save it.
 
 You can run the app in **two ways**. Pick one.
 
@@ -193,7 +193,10 @@ You can also do everything by hand. The settings for your video are in four tabs
    - It dips automatically while someone talks, and comes back up in the pauses.
    - If the song is shorter than the video it starts again from the beginning; it fades out over the last 2 seconds.
 6. **Click "Make video".** A progress bar shows how far it has got. Short videos usually take a few seconds.
-7. When it says **"Your video is ready"**, click **Open video** to watch it in a new browser tab.
+7. When it's ready, a player opens over the page with your video. Press play to watch it.
+   - Click **Save video** to download it (it goes to your browser's Downloads folder, for example `video-20261206-153012.mp4`).
+   - Click **Close** (or press Esc, or click outside the video) to go back to editing. **Watch video** in the bottom bar opens it again.
+   - After a page refresh your newest video is still there under **Watch video** (until you stop the app or make the next one).
 
 What you get:
 
@@ -202,7 +205,7 @@ What you get:
 - Each picture is shown for 3 seconds.
 - Each clip keeps its own sound, with your music (if you chose some) mixed underneath.
 
-Finished videos are saved in `data/outputs/`, named by date and time, for example `video-20261206-153012.mp4`.
+Every finished video is also kept in `data/outputs/`, named by date and time, for example `video-20261206-153012.mp4`.
 
 ## If something goes wrong
 
@@ -221,6 +224,7 @@ Finished videos are saved in `data/outputs/`, named by date and time, for exampl
 - **"The speech model couldn't be downloaded"**: the first time needs internet. Check your connection and click Find the words again.
 - **"Finding the words didn't work"**: try again. If it keeps happening, a clip may be damaged.
 - **"The app is still finding the words"**: wait for it to finish before deleting files.
+- **"This video couldn't be loaded"** (in the player): the video file was deleted from `data/outputs/`. Make the video again.
 - **"The music file was not found"**: the song was deleted. Pick the music again in the Music menu (or upload it again).
 - **"Your Claude API key was not accepted"** (in the chat): the key was deleted or ran out of credit. Click **Change key** at the top and add a working one.
 - **"Claude is busy right now"**: wait a minute and send the message again.

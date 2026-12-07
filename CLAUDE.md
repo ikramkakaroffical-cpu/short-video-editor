@@ -25,12 +25,12 @@ Done and merged into `main` (one PR each):
 | NOED-11 | Step 5: captions from the voice | #5 |
 | NOED-6 | Step 6: music (ducked under the voice) | #7 |
 | NOED-7 | Step 7: the chat does the work (Claude fills the settings, then makes the video or finds the words) | #10 |
+| NOED-9 | Step 8: watch and download (player window, Save video) | #11 |
 
 Still to build, in Jira's order:
 
 | Jira | Step | What it asks |
 |---|---|---|
-| NOED-9 | Step 8: Watch and download | A player for the finished video and a save button (replaces today's "Open video" link). |
 | NOED-10 | Step 9: Share it | Public guide with both ways (Docker and without), how to add the key, upload, make the first video; a short demo. |
 
 NOED-1 is the project summary, not a build step. There is no NOED-8.
@@ -49,8 +49,11 @@ NOED-1 is the project summary, not a build step. There is no NOED-8.
   - **Captions** (`CaptionsEditor.tsx`): caption style (default Clean) and "Find the words". Shows the first-time download note, then "Listening to your video… 40%", then an editable list of captions with their times and "Heard: English". The user fixes words, removes or empties lines. No speech gives a clear message. If the clips or transition change afterwards, the captions are hidden with "Your clips changed — please find the words again" and not sent.
   - **Music** (`MusicPicker.tsx`): a "Song" menu with "No music" (default) and each uploaded music file; once a song is picked, a Quiet / Medium / Loud menu (default Medium, from the backend). Without any music uploaded it says how to add some. If the chosen song is deleted, there is no music.
   - **Transition**: the "Between clips" menu (default Fade), "Each transition takes half a second."
-- **Bottom bar** (always visible): "Video length" (clips minus the transition overlaps, `videoSeconds()` in `format.ts` with `transition_seconds` from the backend, rounded down like video players; "–" when empty) and **Make video**. Shows "Making your video… 42%", then "Your video is ready" with an "Open video" link (new tab); the proper player and save button are NOED-9. Errors show here too, and so do caption messages while another tab is open (no speech, failed, or "Captions will be left out because your clips changed…").
-  - While a video is being made or the words are being found: Make video, Delete and the arrows are off. After a page refresh, only work still in progress is picked up again.
+- **Bottom bar** (always visible): "Video length" (clips minus the transition overlaps, `videoSeconds()` in `format.ts` with `transition_seconds` from the backend, rounded down like video players; "–" when empty) and **Make video**. Shows "Making your video… 42%", then "Your video is ready" with a "Watch video" button that opens the player (see below). Errors show here too, and so do caption messages while another tab is open (no speech, failed, or "Captions will be left out because your clips changed…").
+  - While a video is being made or the words are being found: Make video, Delete and the arrows are off. After a page refresh, work still in progress is picked up again, and so is the newest finished video (offered with "Watch video", not opened). An old failure or old captions are not shown again.
+- **Video player** (`VideoPlayer.tsx`): a window over the page (dimmed with `--dim`), the video in the tall Shorts shape (`controls`, no autoplay: the user presses play), "Save video" and "Close". It opens by itself when a video finishes while the page is open (from Make video or the chat: `onVideoAnswer` only runs while polling a running job); "Watch video" opens it again; Make video closes it. Esc, Close or a click on the dim background close it.
+  - Hand-made dialog (`div role="dialog" aria-modal`, rendered into `document.body` with `createPortal`), not `<dialog>`: jsdom can't open a native one. Focus goes to "Save video" and back where it was on close; Tab stays inside (video, Save, Close); the page behind doesn't scroll. The card has `tabIndex={-1}` so a click on an empty part keeps the focus inside (otherwise Esc stops working).
+  - "Save video" is a link to `/api/videos/<name>?download=1`, which the backend sends as a download under its own name (works the same with and without Docker). If the video can't be loaded, the window says so.
   - Text rows, caption rows and the music choice live in the page only (not saved after a refresh). The chat fills the same items, so the user can see and change what it chose.
 
 ### How the video is made (backend)
@@ -127,21 +130,21 @@ NOED-1 is the project summary, not a build step. There is no NOED-8.
 | `DELETE /api/uploads/{id}` | 409 while a video is being made or the words are being found |
 | `GET /api/uploads/{id}/thumbnail` | The preview picture |
 | `POST /api/captions`, `GET /api/captions` | Find the words for `{clips, transitions}` (202, or 409 if busy); job: state, progress, message, language, captions, clips, transitions |
-| `POST /api/video`, `GET /api/video` | Make a video from the edit plan (clips, transitions, texts, captions, music) plus `local_time?` (202, 400 for a bad plan, or 409 if busy); job: state idle/running/done/failed, progress, video, message |
+| `POST /api/video`, `GET /api/video` | Make a video from the edit plan (clips, transitions, texts, captions, music) plus `local_time?` (202, 400 for a bad plan, or 409 if busy); job: state idle/running/done/failed, progress, video, message. A finished job stays "done" until the app restarts or the next video starts, unless its file was deleted (then "idle") |
 | `POST /api/chat` | `{messages: [{role, content}], current: {transition, texts, music, caption_style, captions_ready}}` -> `{reply, edit, action, note}`: Claude's reply and checked settings (`edit` null if nothing changes); never starts a job. 400 no key / empty or too-long message, 429/502 Claude problems |
-| `GET /api/videos/{name}` | The finished MP4 (only names this app creates) |
+| `GET /api/videos/{name}` | The finished MP4 (only names this app creates); plays in the page, with range requests so the player can jump around. `?download=1` sends it as a download (`Content-Disposition: attachment`) |
 
 The built frontend (`frontend/out/`) is served at `/`.
 
 ### Files
 
 - **Backend** (`backend/app/`): `config.py` (paths and limits), `key_store.py`, `key_check.py`, `ffmpeg_check.py`, `media.py` (kinds, ffprobe lengths, sound check, thumbnails), `uploads.py` (`UploadStore`, order), `render.py` (edit plan to FFmpeg command, video and sound-only, music mix), `text.py` (styles, checks, line breaks, drawtext filters; uses Pillow), `fonts/`, `jobs.py` (`JobRunner`), `video_job.py` (`VideoMaker`), `captions.py` (speech model, listening, grouping, caption checks), `caption_job.py` (`CaptionFinder`), `chat.py` (asks Claude, the prompt, the answer's shape), `main.py` (`create_app()` factory: tests pass their own stores and jobs so they never touch the real `data/`).
-- **Frontend:** one Next.js 16 page (`frontend/app/page.tsx`, static export) with components in `frontend/app/components/`. All backend calls go through `frontend/lib/api.ts` (uploads use XMLHttpRequest for progress). `frontend/lib/format.ts` formats lengths and sizes, and works out the video length (`videoSeconds`). `MainScreen.tsx` holds `ChatPanel.tsx` and `UploadPanel.tsx` and passes the chat's orders and the current settings between them; `UploadPanel.tsx` holds `Timeline.tsx` and `MakeVideoBar.tsx`; the tabs are built from `TextItemsEditor.tsx`, `CaptionsEditor.tsx` and `MusicPicker.tsx`. Styles are all in `frontend/app/globals.css` (colour, spacing `--s1`…`--s6`, radius and `--text-small` variables at the top). The page font is Manrope, shipped in `frontend/app/fonts/` with its licence (`OFL.txt`) and loaded with `next/font/local` in `layout.tsx` (no internet needed). `frontend/AGENTS.md` (from Next.js) says to read the docs in `node_modules/next/dist/docs/` before writing Next.js code, because this version differs from older ones.
+- **Frontend:** one Next.js 16 page (`frontend/app/page.tsx`, static export) with components in `frontend/app/components/`. All backend calls go through `frontend/lib/api.ts` (uploads use XMLHttpRequest for progress). `frontend/lib/format.ts` formats lengths and sizes, and works out the video length (`videoSeconds`). `MainScreen.tsx` holds `ChatPanel.tsx` and `UploadPanel.tsx` and passes the chat's orders and the current settings between them; `UploadPanel.tsx` holds `Timeline.tsx` and `MakeVideoBar.tsx` (which opens `VideoPlayer.tsx`); the tabs are built from `TextItemsEditor.tsx`, `CaptionsEditor.tsx` and `MusicPicker.tsx`. Styles are all in `frontend/app/globals.css` (colour, spacing `--s1`…`--s6`, radius and `--text-small` variables at the top). The page font is Manrope, shipped in `frontend/app/fonts/` with its licence (`OFL.txt`) and loaded with `next/font/local` in `layout.tsx` (no internet needed). `frontend/AGENTS.md` (from Next.js) says to read the docs in `node_modules/next/dist/docs/` before writing Next.js code, because this version differs from older ones.
 - **Main packages:** backend `fastapi`, `uvicorn`, `anthropic`, `python-multipart`, `pillow`, `faster-whisper`, `numpy` (Python 3.13, uv); frontend `next`, `react`, and for tests `vitest`, `@testing-library/react`, `jsdom`.
 
 ### Tests
 
-- **Backend:** `cd backend && uv run pytest` (250 tests). Add `-m "not live"` to skip the slow ones that use the internet or the real speech model.
+- **Backend:** `cd backend && uv run pytest` (254 tests). Add `-m "not live"` to skip the slow ones that use the internet or the real speech model.
   - `live` tests call the real Anthropic API (the `.env` key) and the real speech model (downloads the model the first time).
   - `tests/conftest.py` makes tiny real media with FFmpeg (clips with and without sound, wide and tall, a black picture, fakes).
   - `test_render.py` makes real 1080x1920 videos for every transition and checks size, fps, codecs and length.
@@ -150,7 +153,7 @@ The built frontend (`frontend/out/`) is served at `/`.
   - `test_chat_api.py` uses a pretend Claude (`create_app(planner=...)`) to check the reply, the instructions sent, the history limit, every settings check and note, busy and no-clips cases, and that the key is never logged; one `live` test asks the real Claude to reorder, pick a transition, add a title and make the video.
   - `test_music.py` checks the music command, then measures real videos by the music's pitch (a 1500 Hz tone under a 330 Hz "voice"): audible, Loud louder than Quiet, quieter while the voice plays (ducking), still playing after the song ended (looping), quieter at the very end (fade-out), and the API checks.
   - Shared helpers in `tests/conftest.py`: `make_test_app(tmp_path, ...)` (the real app with every store in tmp_path), `upload(client, path)`, `wait_for(client, address)`.
-- **Frontend:** `cd frontend && npm test` (74 tests, including the whole chat flow: settings sent, reply and notes, history, clips saved in the new order before the video starts, find the words without a video; Vitest + Testing Library; a fake XMLHttpRequest drives upload progress; a pretend backend answers fetch). Also run `npm run lint` and `npm run build` (the build does the TypeScript check).
+- **Frontend:** `cd frontend && npm test` (83 tests, including the whole chat flow: settings sent, reply and notes, history, clips saved in the new order before the video starts, find the words without a video; and the player: opens when ready, Save link, Close/Esc/outside click, Tab trap, after a refresh, a video the chat made; Vitest + Testing Library; a fake XMLHttpRequest drives upload progress; a pretend backend answers fetch). Also run `npm run lint` and `npm run build` (the build does the TypeScript check).
 
 ### Scripts
 
