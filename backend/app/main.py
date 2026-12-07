@@ -442,7 +442,7 @@ def create_app(
         action = answer.action
         note = None
         if action != "none" and not clip_ids:
-            action, note = "none", "Please upload a clip or picture first."
+            action, note = "none", "First add a clip or picture on the right, then I can make your video."
 
         # While a video is being made or the words are being found, change
         # nothing: the screen must keep matching the work in progress.
@@ -452,7 +452,7 @@ def create_app(
         )
         if wants_change and (maker.is_running() or finder.is_running()):
             busy = BUSY_MESSAGE if maker.is_running() else LISTENING_MESSAGE
-            return ChatReply(reply=answer.reply, edit=None, action="none", note=f"Nothing was changed. {busy}")
+            return ChatReply(reply=answer.reply, edit=None, action="none", note=f"I haven't changed anything yet. {busy}")
 
         # Check the settings with the same rules as Make video.
         order = full_order(answer.clip_order, clip_ids)
@@ -477,7 +477,7 @@ def create_app(
             detail = error.detail if isinstance(error, HTTPException) else str(error)
             return ChatReply(
                 reply=answer.reply, edit=None, action="none",
-                note=f"I couldn't apply that: {detail}",
+                note=f"Hmm, I couldn't do that one: {detail}",
             )
 
         changed = edit != ChatEdit()

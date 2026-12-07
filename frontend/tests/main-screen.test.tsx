@@ -312,7 +312,7 @@ const START: ChatSettings = {
 describe("chat half", () => {
   it("shows a welcome message", () => {
     render(<ChatPanel current={START} onReply={() => {}} />);
-    expect(screen.getByText(/Upload your clips/)).toBeInTheDocument();
+    expect(screen.getByText(/I'm your video buddy/)).toBeInTheDocument();
   });
 
   it("sends with Enter, and Shift+Enter makes a new line", async () => {
@@ -333,6 +333,27 @@ describe("chat half", () => {
 });
 
 describe("the chat does the work", () => {
+  it("moves on to the next waiting line every 2 seconds while it waits", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let answer = () => {};
+      fakeBackend([CLIP], { chatWaitsFor: new Promise<void>((resolve) => (answer = resolve)) });
+      render(<MainScreen keyHint="…abcd" onChangeKey={() => {}} />);
+      await screen.findByText("beach.mp4");
+      fireEvent.change(screen.getByLabelText("Message"), { target: { value: "make it" } });
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      expect(screen.getByText("Reading your message…")).toBeInTheDocument();
+      await act(async () => vi.advanceTimersByTime(2000));
+      expect(screen.getByText("Looking at your clips…")).toBeInTheDocument();
+      await act(async () => vi.advanceTimersByTime(10000));
+      expect(screen.getByText("Almost there…")).toBeInTheDocument(); // the last one stays
+      await act(async () => answer());
+      await screen.findByText("Hi!");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   const SECOND: UploadedFile = { ...CLIP, id: "cccccccccccc", name: "sunset.png", kind: "picture", seconds: 3 };
 
   function renderPage() {
@@ -364,7 +385,7 @@ describe("the chat does the work", () => {
     expect(calls(fetchMock, "/api/uploads/order", "PUT")).toHaveLength(0);
   });
 
-  it("sends the current settings, and shows Thinking… with Send off while it waits", async () => {
+  it("sends the current settings, and shows waiting lines with Send off while it waits", async () => {
     let answer = () => {};
     const { fetchMock } = fakeBackend([CLIP, SONG], {
       chatWaitsFor: new Promise<void>((resolve) => (answer = resolve)),
@@ -376,7 +397,7 @@ describe("the chat does the work", () => {
     await userEvent.selectOptions(screen.getByLabelText("Song"), SONG.id);
     await say("Make it shorter");
 
-    expect(screen.getByText("Thinking…")).toBeInTheDocument();
+    expect(screen.getByText("Reading your message…")).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText("Message"), "more");
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     expect(calls(fetchMock, "/api/chat", "POST")[0].body).toEqual({
@@ -391,13 +412,13 @@ describe("the chat does the work", () => {
     });
     await act(async () => answer());
     expect(await screen.findByText("Hi!")).toBeInTheDocument();
-    expect(screen.queryByText("Thinking…")).not.toBeInTheDocument();
+    expect(screen.queryByText("Reading your message…")).not.toBeInTheDocument();
   });
 
   it("remembers the conversation, with notes, until the page is refreshed", async () => {
     const { fetchMock } = fakeBackend([CLIP], {
       chat: [
-        chatReply({ reply: "Sure, here it is.", note: "I couldn't apply that: Each text can be up to 80 characters." }),
+        chatReply({ reply: "Sure, here it is.", note: "Hmm, I couldn't do that one: Each text can be up to 80 characters." }),
         chatReply({ reply: "Okay." }),
       ],
     });
@@ -411,7 +432,7 @@ describe("the chat does the work", () => {
       { role: "user", content: "Add a very long title" },
       {
         role: "assistant",
-        content: "Sure, here it is.\n(I couldn't apply that: Each text can be up to 80 characters.)",
+        content: "Sure, here it is.\n(Hmm, I couldn't do that one: Each text can be up to 80 characters.)",
       },
       { role: "user", content: "Shorter then" },
     ]);

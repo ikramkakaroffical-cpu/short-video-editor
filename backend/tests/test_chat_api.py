@@ -145,6 +145,7 @@ def test_claude_gets_the_files_settings_and_conversation(tmp_path, media):
     assert "caption style: highlight" in system
     assert "found and checked" in system
     assert "video length with these settings: 2.0 s" in system
+    assert "How you talk" in system and "Never mention ids" in system
 
 
 def test_history_sent_to_claude_is_short_and_starts_with_the_user(tmp_path):
@@ -232,7 +233,7 @@ def test_text_too_long_is_explained_and_nothing_changes(tmp_path, media):
     )
     assert body["edit"] is None
     assert body["action"] == "none"
-    assert body["note"] == "I couldn't apply that: Each text can be up to 80 characters."
+    assert body["note"] == "Hmm, I couldn't do that one: Each text can be up to 80 characters."
     assert body["reply"] == "Done!"
 
 
@@ -242,7 +243,7 @@ def test_text_after_the_end_is_explained(tmp_path, media):
         tmp_path, media,
         lambda ids: edit(texts=[AiText(text="Late", style="bold", start=60, end=None)]),
     )
-    assert body["note"].startswith('I couldn\'t apply that: "Late" starts after the video ends.')
+    assert body["note"].startswith('Hmm, I couldn\'t do that one: "Late" starts after the video ends.')
 
 
 @needs_ffmpeg
@@ -275,7 +276,7 @@ def test_no_clips_means_nothing_is_started(tmp_path):
     with chat_app(tmp_path, claude) as client:
         body = say(client, "make my video").json()
     assert body["action"] == "none"
-    assert body["note"] == "Please upload a clip or picture first."
+    assert body["note"] == "First add a clip or picture on the right, then I can make your video."
 
 
 class BusyMaker:
@@ -304,7 +305,7 @@ def test_nothing_changes_while_a_video_is_being_made(tmp_path, media):
     body = busy_chat(tmp_path, media, edit(transition="dissolve", action="make_video"))
     assert body["action"] == "none"
     assert body["edit"] is None  # the screen keeps matching the video being made
-    assert body["note"].startswith("Nothing was changed.")
+    assert body["note"].startswith("I haven't changed anything yet.")
     assert "still being made" in body["note"]
 
 
@@ -331,7 +332,7 @@ def test_texts_kept_must_still_fit_a_new_transition(tmp_path, media):
         body = say(client, "use a fade", current=current).json()
     assert body["edit"] is None
     assert body["action"] == "none"
-    assert body["note"].startswith("I couldn't apply that: \"Late\" starts after the video ends.")
+    assert body["note"].startswith("Hmm, I couldn't do that one: \"Late\" starts after the video ends.")
 
 
 @needs_ffmpeg
