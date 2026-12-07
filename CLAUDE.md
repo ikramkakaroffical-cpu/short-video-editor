@@ -38,14 +38,18 @@ NOED-1 is the project summary, not a build step. There is no NOED-8.
 ### What the user sees
 
 - **First page:** the user pastes their Claude API key. The backend checks it with Anthropic (`models.list`, free, no tokens) and saves it in `data/api_key.json`, so it is asked for only once. Keys with spaces or line breaks are refused. The full key is never logged or sent back to the page; the page only sees the last 4 characters. If FFmpeg is missing, a clear install message is shown instead of the app.
-- **Main page:** chat on the left half, "Your files" on the right half, and a "Change key" button (replace or remove the key).
+- **Main page:** a top bar (brand, "Key saved …abcd" and a "Change key" button to replace or remove the key), then chat on the left half and "Your files" on the right half. Below 900 px wide the halves stack; on short windows (760 px tall or less) the files half scrolls as a whole.
 - **Chat half** (`ChatPanel.tsx`): message list, typing box, Send (Enter sends, Shift+Enter is a new line). NOT connected to the AI yet: every message gets a fixed reply saying AI editing comes later. NOED-7 connects it.
-- **Uploads half** (`UploadPanel.tsx`): drag and drop or "Choose files", several at once, uploaded one after another with a progress bar each. The list shows a preview picture (music shows ♪), name, length, size and Delete, plus the total "Clips: 0:47 of 1:30". Clips and pictures have ▲▼ arrows to change their order (music has none: it is not joined). Uploads and order stay after a restart.
-- **Make video bar** (`MakeVideoBar.tsx`, bottom of the uploads half), top to bottom:
-  - **Text on video** (`TextItemsEditor.tsx`): "+ Add text" adds a row with the words (max 80 characters), style (Bold / Clean / Highlight), "from" and "to" seconds (empty from = 0, empty to = until the end) and Remove. Up to 10 rows.
-  - **Captions from the voice** (`CaptionsEditor.tsx`): caption style (default Clean) and "Find the words". Shows the first-time download note, then "Listening to your video… 40%", then an editable list of captions with their times and "Heard: English". The user fixes words, removes or empties lines. No speech gives a clear message. If the clips or transition change afterwards, the captions are hidden with "Your clips changed — please find the words again" and not sent.
-  - **Music** (`MusicPicker.tsx`): a menu with "No music" (default) and each uploaded music file; once a song is picked, a Quiet / Medium / Loud menu (default Medium, from the backend). Without any music uploaded it says how to add some. If the chosen song is deleted, there is no music.
-  - **Between clips** transition menu (default Fade) and **Make video**. Shows "Making your video… 42%", then "Your video is ready" with an "Open video" link (new tab). The proper player and save button are NOED-9.
+- **Uploads half** (`UploadPanel.tsx`), top to bottom: header "Your files" with "+ Add files"; the timeline strip (`Timeline.tsx`: one blue block per clip, grey for pictures, sized by length out of 1:30, "0:47 of 1:30 used"); the file list (always has room, scrolls on its own); the tabs and the bottom bar (`MakeVideoBar.tsx`).
+  - With no files: a big empty area with "Choose files". Files from the computer can be dropped anywhere in this half, several at once, uploaded one after another with a progress bar each. A file dropped elsewhere on the page is ignored (a `window` listener stops the browser opening it).
+  - Each row: preview (no preview shows ▶, music ♪), name, "Video, 0:15, 24 MB", and a ✕ delete button. Clips and pictures have ▲▼ arrows; music has none (it is not joined) and is listed last under a "Music" heading.
+  - Only real files are uploaded (`dataTransfer.types` includes "Files"); previews are `draggable={false}`, so dragging one back in can't make a duplicate. Uploads and order stay after a restart.
+- **Tabs** (`MakeVideoBar.tsx`): Text, Captions, Music, Transition (ARIA tabs; arrow keys, Home and End move between them; one panel `settings-panel`). Each tab has a small hint: text count, caption count ("…" while listening, a red "!" when something needs attention), "On" for music, the short transition name.
+  - **Text** (`TextItemsEditor.tsx`): "+ Add text" adds a row with the words (max 80 characters), style (Bold / Clean / Highlight), "from" and "to" seconds (empty from = 0, empty to = until the end) and Remove. Up to 10 rows.
+  - **Captions** (`CaptionsEditor.tsx`): caption style (default Clean) and "Find the words". Shows the first-time download note, then "Listening to your video… 40%", then an editable list of captions with their times and "Heard: English". The user fixes words, removes or empties lines. No speech gives a clear message. If the clips or transition change afterwards, the captions are hidden with "Your clips changed — please find the words again" and not sent.
+  - **Music** (`MusicPicker.tsx`): a "Song" menu with "No music" (default) and each uploaded music file; once a song is picked, a Quiet / Medium / Loud menu (default Medium, from the backend). Without any music uploaded it says how to add some. If the chosen song is deleted, there is no music.
+  - **Transition**: the "Between clips" menu (default Fade), "Each transition takes half a second."
+- **Bottom bar** (always visible): "Video length" (clips minus the transition overlaps, `videoSeconds()` in `format.ts` with `transition_seconds` from the backend, rounded down like video players; "–" when empty) and **Make video**. Shows "Making your video… 42%", then "Your video is ready" with an "Open video" link (new tab); the proper player and save button are NOED-9. Errors show here too, and so do caption messages while another tab is open (no speech, failed, or "Captions will be left out because your clips changed…").
   - While a video is being made or the words are being found: Make video, Delete and the arrows are off. After a page refresh, only work still in progress is picked up again.
   - Text rows, caption rows and the music choice live in the page only (not saved after a refresh). NOED-7's chat will fill the same items.
 
@@ -107,7 +111,7 @@ NOED-1 is the project summary, not a build step. There is no NOED-8.
 |---|---|
 | `GET /api/status` | ffmpeg_found, ffmpeg_message, has_key, key_hint |
 | `POST /api/key`, `DELETE /api/key` | Save (after checking with Anthropic) or remove the key |
-| `GET /api/uploads` | files, clip_seconds, max_clip_seconds, accepted_extensions, max_upload_bytes, transitions, text_styles, max_text_chars, max_text_items, music_levels, default_music_level |
+| `GET /api/uploads` | files, clip_seconds, max_clip_seconds, accepted_extensions, max_upload_bytes, transitions, transition_seconds, text_styles, max_text_chars, max_text_items, music_levels, default_music_level |
 | `POST /api/uploads` | One file per request, form field `file` |
 | `PUT /api/uploads/order` | `{ids}`, must list every upload once |
 | `DELETE /api/uploads/{id}` | 409 while a video is being made or the words are being found |
@@ -121,7 +125,7 @@ The built frontend (`frontend/out/`) is served at `/`.
 ### Files
 
 - **Backend** (`backend/app/`): `config.py` (paths and limits), `key_store.py`, `key_check.py`, `ffmpeg_check.py`, `media.py` (kinds, ffprobe lengths, sound check, thumbnails), `uploads.py` (`UploadStore`, order), `render.py` (edit plan to FFmpeg command, video and sound-only, music mix), `text.py` (styles, checks, line breaks, drawtext filters; uses Pillow), `fonts/`, `jobs.py` (`JobRunner`), `video_job.py` (`VideoMaker`), `captions.py` (speech model, listening, grouping, caption checks), `caption_job.py` (`CaptionFinder`), `main.py` (`create_app()` factory: tests pass their own stores and jobs so they never touch the real `data/`).
-- **Frontend:** one Next.js 16 page (`frontend/app/page.tsx`, static export) with components in `frontend/app/components/`. All backend calls go through `frontend/lib/api.ts` (uploads use XMLHttpRequest for progress). `frontend/lib/format.ts` formats lengths and sizes. The Make video bar is built from `TextItemsEditor.tsx`, `CaptionsEditor.tsx` and `MusicPicker.tsx`. `frontend/AGENTS.md` (from Next.js) says to read the docs in `node_modules/next/dist/docs/` before writing Next.js code, because this version differs from older ones.
+- **Frontend:** one Next.js 16 page (`frontend/app/page.tsx`, static export) with components in `frontend/app/components/`. All backend calls go through `frontend/lib/api.ts` (uploads use XMLHttpRequest for progress). `frontend/lib/format.ts` formats lengths and sizes, and works out the video length (`videoSeconds`). `UploadPanel.tsx` holds `Timeline.tsx` and `MakeVideoBar.tsx`; the tabs are built from `TextItemsEditor.tsx`, `CaptionsEditor.tsx` and `MusicPicker.tsx`. Styles are all in `frontend/app/globals.css` (colour, spacing `--s1`…`--s6`, radius and `--text-small` variables at the top). The page font is Manrope, shipped in `frontend/app/fonts/` with its licence (`OFL.txt`) and loaded with `next/font/local` in `layout.tsx` (no internet needed). `frontend/AGENTS.md` (from Next.js) says to read the docs in `node_modules/next/dist/docs/` before writing Next.js code, because this version differs from older ones.
 - **Main packages:** backend `fastapi`, `uvicorn`, `anthropic`, `python-multipart`, `pillow`, `faster-whisper`, `numpy` (Python 3.13, uv); frontend `next`, `react`, and for tests `vitest`, `@testing-library/react`, `jsdom`.
 
 ### Tests
@@ -134,7 +138,7 @@ The built frontend (`frontend/out/`) is served at `/`.
   - `test_captions.py` and `test_caption_api.py` cover grouping, checks, the joined sound, 400 captions in one video, and the real model on `tests/fixtures/speech.wav` — a Windows text-to-speech voice saying "Hello everyone. Welcome to my channel. Today we are going to the beach."
   - `test_music.py` checks the music command, then measures real videos by the music's pitch (a 1500 Hz tone under a 330 Hz "voice"): audible, Loud louder than Quiet, quieter while the voice plays (ducking), still playing after the song ended (looping), quieter at the very end (fade-out), and the API checks.
   - Shared helpers in `tests/conftest.py`: `make_test_app(tmp_path, ...)` (the real app with every store in tmp_path), `upload(client, path)`, `wait_for(client, address)`.
-- **Frontend:** `cd frontend && npm test` (54 tests, Vitest + Testing Library; a fake XMLHttpRequest drives upload progress; a pretend backend answers fetch). Also run `npm run lint` and `npm run build` (the build does the TypeScript check).
+- **Frontend:** `cd frontend && npm test` (68 tests, Vitest + Testing Library; a fake XMLHttpRequest drives upload progress; a pretend backend answers fetch). Also run `npm run lint` and `npm run build` (the build does the TypeScript check).
 
 ### Scripts
 
@@ -148,6 +152,7 @@ The built frontend (`frontend/out/`) is served at `/`.
 - **Starting the local app from a tool can hang the tool** (the hidden backend keeps the output pipe open). Run the start script with `Start-Process ... -RedirectStandardOutput <file> -PassThru` and `.WaitForExit()`, or in the background.
 - **Docker Desktop sometimes stops** on this PC; the start script then says "Docker is not running". A first `docker build` can also fail once on a network hiccup; building again works.
 - **Frontend test timing:** the "busy" state reaches the file list one render later, so tests check it with `waitFor`.
+- **Tabs hide things:** only the open tab's settings are on screen. Anything the user must see whatever tab is open (errors, caption problems, captions being left out) goes in the bottom bar too.
 
 ## Development process
 
@@ -245,3 +250,8 @@ Backend available at http://localhost:8000 in both ways
 - Gray Text: `#8a91a0`
 - Error Text: `#ff6b6b` (error messages only)
 - Border: `#262a33` (faint lines around panels and inputs)
+
+Also allowed (chosen by the user, like professional editing apps):
+- Accent blue also marks the brand (the logo mark), the clip blocks on the timeline, the selected tab, and a soft glow around the box being typed in.
+- Error red also shows on the delete ✕ when pointed at, and on the "!" hint of a tab that needs attention.
+- Hover and selected backgrounds are see-through tints of these colours (`--accent-soft`, `--hover`), never new colours.

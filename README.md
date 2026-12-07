@@ -110,9 +110,9 @@ To change or remove the key later, click **Change key** at the top of the main p
 
 The main page has two halves: **Chat** on the left and **Your files** on the right.
 
-1. Drag clips, pictures or music onto the right half, or click **Choose files**. You can pick several at once.
-2. Each file shows a progress bar while it uploads, then appears in the list with a preview, its length and its size.
-3. Click **Delete** next to a file to remove it.
+1. Drag clips, pictures or music from your computer anywhere onto the right half, or click **Choose files** (**+ Add files** at the top once you have some). You can pick several at once.
+2. Each file shows a progress bar while it uploads, then appears in the list with a preview and a short description, for example "Video, 0:15, 24 MB". Music is listed last, under **Music**.
+3. Click the **✕** next to a file to delete it.
 
 What you can upload:
 
@@ -123,14 +123,16 @@ What you can upload:
 | Music | MP3, WAV, M4A | Doesn't count towards the length limit |
 
 - Each file can be up to **500 MB**.
-- Your clips and pictures together can be up to **1 minute 30 seconds**. The list shows how much you've used, for example "Clips: 0:47 of 1:30".
+- Your clips and pictures together can be up to **1 minute 30 seconds**. A strip above the list shows each clip by its length and how much you've used, for example "0:47 of 1:30 used".
 
 Uploaded files are kept in `data/uploads/` and stay there when you stop and restart the app.
 
 ## Making a video
 
-1. **Put your clips in order.** Use the ▲ and ▼ arrows next to each clip or picture. The video follows the list from top to bottom. The order is remembered.
-2. **Pick how one clip changes into the next**, in the "Between clips" menu:
+The settings for your video are in four tabs below the file list: **Text**, **Captions**, **Music** and **Transition**. A small hint on each tab shows what is set there (for example "2" texts, or "Fade"). The bar at the very bottom shows how long your video will be, next to **Make video**.
+
+1. **Put your clips in order.** Use the ▲ and ▼ arrows next to each clip or picture. The video follows the list from top to bottom. The order is remembered. Music has no arrows: it isn't joined, it plays underneath.
+2. **Pick how one clip changes into the next**, in the **Transition** tab ("Between clips" menu):
 
    | Style | What you see |
    |---|---|
@@ -140,8 +142,8 @@ Uploaded files are kept in `data/uploads/` and stay there when you stop and rest
    | Slide left | The next clip slides in from the right |
    | Wipe left | The next clip wipes across from the right |
 
-   Each transition takes half a second.
-3. **Add text (optional).** Under "Text on video", click **+ Add text**. For each text:
+   Each transition takes half a second, so two 15-second clips with a fade make a video of about 29 seconds.
+3. **Add text (optional).** In the **Text** tab, click **+ Add text**. For each text:
    - Type your words (up to 80 characters).
    - Pick a style:
 
@@ -154,13 +156,14 @@ Uploaded files are kept in `data/uploads/` and stay there when you stop and rest
    - Set **from** and **to** in seconds of the finished video. Leave "from" empty to start at the beginning, and "to" empty to show it until the end.
    - You can add up to 10 texts. Long text wraps onto up to 3 lines, and gets a bit smaller if needed.
    - Emojis can't be shown; they appear as empty boxes.
-4. **Add captions from the voice (optional).** Under "Captions from the voice":
+4. **Add captions from the voice (optional).** In the **Captions** tab:
    - Pick a style (the same three as text) and click **Find the words**.
    - The app listens to the voices in your clips **on your own computer** and writes the words, a few at a time, in time with the speech. No sound is sent anywhere, and no extra key is needed. It works out the language by itself.
    - **The first time**, it downloads a speech model (about 145 MB) once, so you need internet and a few minutes. It is saved in `data/models/` and kept (with Docker too), so later it starts straight away.
    - Read the list and **fix any wrong word**. Click **Remove** (or empty the box) to leave a line out.
-   - If you change your clips, their order, or the transition after this, the captions no longer fit: click **Find the words again**.
-5. **Add music (optional).** Upload a music file (MP3, WAV or M4A), then under "Music" pick it from the menu and choose **Quiet**, **Medium** (the default) or **Loud**.
+   - If you change your clips, their order, or the transition after this, the captions no longer fit. The bottom bar warns that they will be left out: click **Find the words** again.
+   - If it hears no speech or something goes wrong while you are on another tab, the message shows in the bottom bar and the Captions tab gets a red **!**.
+5. **Add music (optional).** Upload a music file (MP3, WAV or M4A), then in the **Music** tab pick it from the menu and choose **Quiet**, **Medium** (the default) or **Loud**.
    - The music plays under your clips' own sound and is always quieter than the voices.
    - It dips automatically while someone talks, and comes back up in the pauses.
    - If the song is shorter than the video it starts again from the beginning; it fades out over the last 2 seconds.
@@ -197,7 +200,8 @@ Finished videos are saved in `data/outputs/`, named by date and time, for exampl
 
 ## Credits
 
-Text is drawn with the [Montserrat](https://github.com/JulietaUla/Montserrat) font (Bold), used under the SIL Open Font License. The licence is in `backend/app/fonts/OFL.txt`.
+- Text on videos is drawn with the [Montserrat](https://github.com/JulietaUla/Montserrat) font (Bold), used under the SIL Open Font License. The licence is in `backend/app/fonts/OFL.txt`.
+- The app's screens use the [Manrope](https://fonts.google.com/specimen/Manrope) font, used under the SIL Open Font License. The licence is in `frontend/app/fonts/OFL.txt`.
 
 ## For developers
 
