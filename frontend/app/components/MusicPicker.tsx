@@ -23,15 +23,15 @@ export default function MusicPicker({
   songs, songId, onSongChange, level, onLevelChange, levels, disabled,
 }: Props) {
   return (
-    <fieldset className="text-items" disabled={disabled}>
-      <legend>Music</legend>
+    <fieldset className="settings-fieldset" disabled={disabled}>
+      <legend className="visually-hidden">Music</legend>
       {songs.length === 0 ? (
-        <p className="small muted">
+        <p className="hint">
           Upload a music file (MP3, WAV or M4A) to play it under your video.
         </p>
       ) : (
         <div className="row-controls">
-          <select aria-label="Music" value={songId} onChange={(e) => onSongChange(e.target.value)}>
+          <select aria-label="Song" value={songId} onChange={(e) => onSongChange(e.target.value)}>
             <option value="">No music</option>
             {songs.map((song) => (
               <option key={song.id} value={song.id}>
@@ -55,9 +55,8 @@ export default function MusicPicker({
         </div>
       )}
       {songId && (
-        <p className="small muted">
-          Plays quieter than the voices, dips while someone talks, repeats if it is shorter than
-          the video, and fades out at the end.
+        <p className="hint">
+          Stays under the voices, dips while someone talks, repeats if short, fades out at the end.
         </p>
       )}
     </fieldset>

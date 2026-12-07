@@ -8,7 +8,7 @@ import { useState, type FormEvent, type KeyboardEvent } from "react";
 type Message = { from: "you" | "app"; text: string };
 
 const WELCOME =
-  "Hi! Upload your clips, pictures and music on the right. Then tell me how you want your video to look.";
+  "Hi! Upload your clips, pictures and music in Your files. Then tell me how you want your video to look.";
 const NOT_YET =
   "Got it. I can't edit videos yet: AI editing arrives in a later step of this app.";
 
@@ -34,7 +34,9 @@ export default function ChatPanel() {
 
   return (
     <section className="panel chat" aria-label="Chat">
-      <h2>Chat</h2>
+      <header className="panel-header">
+        <h2>Chat</h2>
+      </header>
       <ol className="messages" aria-live="polite">
         {messages.map((message, i) => (
           <li key={i} className={`message from-${message.from}`}>

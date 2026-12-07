@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   clipsKey,
   findCaptions,
@@ -14,23 +14,37 @@ import {
   type UploadedFile,
   type VideoJob,
 } from "@/lib/api";
+import { formatDuration, videoSeconds } from "@/lib/format";
 import { usePolling } from "@/lib/usePolling";
 import CaptionsEditor, { toCaptionRows, type CaptionRow } from "./CaptionsEditor";
 import MusicPicker from "./MusicPicker";
 import TextItemsEditor, { toTextItems, type TextRow } from "./TextItemsEditor";
 
-// Joins the clips and pictures in list order, with one transition style for
-// every join, plus any text, captions and music. (Later the chat will do this itself.)
+// The video settings in tabs (text, captions, music, transition) and a bar that
+// always shows the video's length and the Make video button. Joins the clips
+// and pictures in list order. (Later the chat will fill in the same settings.)
 
-// Friendly names for the styles the backend offers (keep in step with
-// TRANSITIONS in backend/app/render.py; a new one shows its raw name).
-const LABELS: Record<string, string> = {
-  none: "No transition (straight cut)",
-  fade: "Fade",
-  dissolve: "Dissolve",
-  slideleft: "Slide left",
-  wipeleft: "Wipe left",
+// Friendly names for the styles the backend offers: in the menu, and short on
+// the tab (keep in step with TRANSITIONS in backend/app/render.py; a new one
+// shows its raw name).
+const TRANSITION_NAMES: Record<string, { label: string; short: string }> = {
+  none: { label: "No transition (straight cut)", short: "Cut" },
+  fade: { label: "Fade", short: "Fade" },
+  dissolve: { label: "Dissolve", short: "Dissolve" },
+  slideleft: { label: "Slide left", short: "Slide" },
+  wipeleft: { label: "Wipe left", short: "Wipe" },
 };
+
+const TABS = [
+  { id: "text", name: "Text" },
+  { id: "captions", name: "Captions" },
+  { id: "music", name: "Music" },
+  { id: "transition", name: "Transition" },
+] as const;
+type Tab = (typeof TABS)[number]["id"];
+
+const CAPTIONS_LEFT_OUT =
+  "Captions will be left out because your clips changed. Open Captions and find the words again.";
 
 type Props = {
   clips: UploadedFile[]; // clips and pictures, in order (no music)
@@ -39,6 +53,7 @@ type Props = {
 };
 
 export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
+  const [tab, setTab] = useState<Tab>("text");
   const [transition, setTransition] = useState("fade");
   const [textRows, setTextRows] = useState<TextRow[]>([]);
   const [job, setJob] = useState<VideoJob | null>(null);
@@ -48,6 +63,7 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
   const [captionStyle, setCaptionStyle] = useState("clean");
   const [chosenSong, setChosenSong] = useState("");
   const [musicLevel, setMusicLevel] = useState(settings.default_music_level);
+  const tabRefs = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
 
   const songs = settings.files.filter((f) => f.kind === "music");
   // If the chosen song was deleted, there is no music.
@@ -62,6 +78,12 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
   // Captions only fit the clips and transitions they were found for.
   const captionsStale =
     captionRows.length > 0 && captionJob !== null && clipsKey(captionJob) !== clipsKey(plan);
+  // Shown in whole seconds cut down (19.6 s -> 0:19), the way video players show it.
+  const length = videoSeconds(
+    clips.map((c) => c.seconds),
+    transition,
+    settings.transition_seconds
+  );
 
   // After a page refresh, pick up work still in progress. (Older finished
   // results are not shown again: the files may have changed since.)
@@ -118,82 +140,170 @@ export default function MakeVideoBar({ clips, settings, onBusyChange }: Props) {
     }
   }
 
+  // A captions message the user must see even while another tab is open:
+  // no speech, a failure, or captions left out because the clips changed.
+  const captionNotice =
+    captionJob?.state === "no_speech" || captionJob?.state === "failed"
+      ? captionJob.message
+      : captionsStale
+        ? CAPTIONS_LEFT_OUT
+        : null;
+
+  // A small hint on each tab showing what is set there ("!" needs attention).
+  const hints: Record<Tab, string | null> = {
+    text: textRows.length ? String(textRows.length) : null,
+    captions: listening
+      ? "…"
+      : captionNotice
+        ? "!"
+        : captionRows.length
+          ? String(captionRows.length)
+          : null,
+    music: songId ? "On" : null,
+    transition: TRANSITION_NAMES[transition]?.short ?? transition,
+  };
+
+  // Left/right arrow keys move between tabs; Home and End go to the first and last.
+  function handleTabKey(event: KeyboardEvent) {
+    const at = TABS.findIndex((t) => t.id === tab);
+    const moves: Record<string, number> = {
+      ArrowRight: (at + 1) % TABS.length,
+      ArrowLeft: (at - 1 + TABS.length) % TABS.length,
+      Home: 0,
+      End: TABS.length - 1,
+    };
+    if (!(event.key in moves)) return;
+    event.preventDefault(); // don't also scroll the tab strip or the page
+    const next = TABS[moves[event.key]].id;
+    setTab(next);
+    tabRefs.current[next]?.focus();
+  }
+
   return (
-    <div className="make-video" aria-label="Make video">
-      <TextItemsEditor
-        rows={textRows}
-        onChange={setTextRows}
-        styles={settings.text_styles}
-        maxChars={settings.max_text_chars}
-        maxItems={settings.max_text_items}
-        disabled={running}
-      />
-      <CaptionsEditor
-        job={captionJob}
-        rows={captionRows}
-        onRowsChange={setCaptionRows}
-        style={captionStyle}
-        onStyleChange={setCaptionStyle}
-        styles={settings.text_styles}
-        stale={captionsStale}
-        canFind={clips.length > 0}
-        onFind={findWords}
-        disabled={running}
-      />
-      <MusicPicker
-        songs={songs}
-        songId={songId}
-        onSongChange={setChosenSong}
-        level={musicLevel}
-        onLevelChange={setMusicLevel}
-        levels={settings.music_levels}
-        disabled={running}
-      />
-      <div className="row-controls">
-        <label htmlFor="transition">Between clips</label>
-        <select
-          id="transition"
-          value={transition}
-          onChange={(e) => setTransition(e.target.value)}
-          disabled={running}
-        >
-          {settings.transitions.map((t) => (
-            <option key={t} value={t}>
-              {LABELS[t] ?? t}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          className="button"
-          onClick={make}
-          disabled={running || listening || clips.length === 0}
-        >
-          Make video
-        </button>
+    <div className="make-video">
+      <div className="tabs" role="tablist" aria-label="Video settings" onKeyDown={handleTabKey}>
+        {TABS.map(({ id, name }) => (
+          <button
+            key={id}
+            ref={(el) => {
+              tabRefs.current[id] = el;
+            }}
+            type="button"
+            role="tab"
+            id={`tab-${id}`}
+            aria-selected={tab === id}
+            aria-controls="settings-panel"
+            tabIndex={tab === id ? 0 : -1}
+            className={`tab${hints[id] === "!" ? " needs-attention" : ""}`}
+            onClick={() => setTab(id)}
+          >
+            {name}
+            {hints[id] && <span className="tab-hint">{hints[id]}</span>}
+          </button>
+        ))}
       </div>
 
-      {clips.length === 0 && <p className="small muted">Upload a clip or picture to make a video.</p>}
+      {/* One panel for all tabs: it shows the open tab's settings. */}
+      <div className="tab-panel" role="tabpanel" id="settings-panel" aria-labelledby={`tab-${tab}`}>
+        {tab === "text" && (
+          <TextItemsEditor
+            rows={textRows}
+            onChange={setTextRows}
+            styles={settings.text_styles}
+            maxChars={settings.max_text_chars}
+            maxItems={settings.max_text_items}
+            disabled={running}
+          />
+        )}
+        {tab === "captions" && (
+          <CaptionsEditor
+            job={captionJob}
+            rows={captionRows}
+            onRowsChange={setCaptionRows}
+            style={captionStyle}
+            onStyleChange={setCaptionStyle}
+            styles={settings.text_styles}
+            stale={captionsStale}
+            canFind={clips.length > 0}
+            onFind={findWords}
+            disabled={running}
+          />
+        )}
+        {tab === "music" && (
+          <MusicPicker
+            songs={songs}
+            songId={songId}
+            onSongChange={setChosenSong}
+            level={musicLevel}
+            onLevelChange={setMusicLevel}
+            levels={settings.music_levels}
+            disabled={running}
+          />
+        )}
+        {tab === "transition" && (
+          <div className="field">
+            <label htmlFor="transition">Between clips</label>
+            <select
+              id="transition"
+              value={transition}
+              onChange={(e) => setTransition(e.target.value)}
+              disabled={running}
+            >
+              {settings.transitions.map((t) => (
+                <option key={t} value={t}>
+                  {TRANSITION_NAMES[t]?.label ?? t}
+                </option>
+              ))}
+            </select>
+            <p className="hint">Each transition takes half a second.</p>
+          </div>
+        )}
+      </div>
 
-      {running && (
-        <div>
-          <p className="small">Making your video… {Math.round(job.progress * 100)}%</p>
-          <progress value={job.progress} max={1} aria-label="Making your video" />
+      <footer className="make-bar">
+        <div className="make-row">
+          <p className="video-length">
+            <span className="muted">Video length</span>
+            <strong>{clips.length ? formatDuration(Math.floor(length)) : "–"}</strong>
+          </p>
+          <button
+            type="button"
+            className="button"
+            onClick={make}
+            disabled={running || listening || clips.length === 0}
+          >
+            Make video
+          </button>
         </div>
-      )}
-      {job?.state === "done" && job.video && (
-        <p className="small">
-          Your video is ready.{" "}
-          <a href={videoUrl(job.video)} target="_blank" rel="noreferrer">
-            Open video
-          </a>
-        </p>
-      )}
-      {(error || job?.state === "failed") && (
-        <p className="error small" role="alert">
-          {error ?? job?.message}
-        </p>
-      )}
+
+        {clips.length === 0 && (
+          <p className="hint">Upload a clip or picture to make a video.</p>
+        )}
+        {running && (
+          <div className="make-progress">
+            <p className="small">Making your video… {Math.round(job.progress * 100)}%</p>
+            <progress value={job.progress} max={1} aria-label="Making your video" />
+          </div>
+        )}
+        {captionNotice && tab !== "captions" && (
+          <p className={captionJob?.state === "failed" ? "error small" : "small"} role="alert">
+            {captionNotice}
+          </p>
+        )}
+        {job?.state === "done" && job.video && (
+          <p className="small">
+            Your video is ready.{" "}
+            <a href={videoUrl(job.video)} target="_blank" rel="noreferrer">
+              Open video
+            </a>
+          </p>
+        )}
+        {(error || job?.state === "failed") && (
+          <p className="error small" role="alert">
+            {error ?? job?.message}
+          </p>
+        )}
+      </footer>
     </div>
   );
 }

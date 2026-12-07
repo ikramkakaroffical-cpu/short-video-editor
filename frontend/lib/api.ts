@@ -74,6 +74,7 @@ export type UploadList = {
   accepted_extensions: string[];
   max_upload_bytes: number;
   transitions: string[]; // the transition styles that can be used between clips
+  transition_seconds: number; // how long two clips overlap during a transition
   text_styles: string[]; // the ready text styles
   max_text_chars: number;
   max_text_items: number;

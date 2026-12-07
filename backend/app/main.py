@@ -21,7 +21,8 @@ from app.ffmpeg_check import FFMPEG_MISSING_MESSAGE, ffmpeg_available
 from app.key_store import KeyStore, mask_key
 from app.media import ACCEPTED_EXTENSIONS, MediaError, has_audio, kind_for, media_seconds
 from app.render import (
-    DEFAULT_MUSIC_LEVEL, MUSIC_LEVELS, TRANSITIONS, Clip, Music, check_music_level, check_plan,
+    DEFAULT_MUSIC_LEVEL, MUSIC_LEVELS, TRANSITION_SECONDS, TRANSITIONS, Clip, Music,
+    check_music_level, check_plan,
     total_seconds,
 )
 from app.text import MAX_TEXT_CHARS, MAX_TEXT_ITEMS, STYLES, TextItem, check_texts
@@ -58,6 +59,7 @@ class UploadList(BaseModel):
     accepted_extensions: list[str]
     max_upload_bytes: int
     transitions: list[str]  # the transition styles the page can offer
+    transition_seconds: float  # how long two clips overlap during a transition
     text_styles: list[str]  # the ready text styles
     max_text_chars: int
     max_text_items: int
@@ -213,6 +215,7 @@ def create_app(
             accepted_extensions=ACCEPTED_EXTENSIONS,
             max_upload_bytes=MAX_UPLOAD_BYTES,
             transitions=TRANSITIONS,
+            transition_seconds=TRANSITION_SECONDS,
             text_styles=list(STYLES),
             max_text_chars=MAX_TEXT_CHARS,
             max_text_items=MAX_TEXT_ITEMS,

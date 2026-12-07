@@ -55,8 +55,8 @@ export default function TextItemsEditor({ rows, onChange, styles, maxChars, maxI
   }
 
   return (
-    <fieldset className="text-items" disabled={disabled}>
-      <legend>Text on video</legend>
+    <fieldset className="settings-fieldset" disabled={disabled}>
+      <legend className="visually-hidden">Text on video</legend>
       {rows.map((row, i) => (
         <div key={row.key} className="text-row">
           <input
@@ -67,7 +67,7 @@ export default function TextItemsEditor({ rows, onChange, styles, maxChars, maxI
             value={row.text}
             onChange={(e) => change(row.key, { text: e.target.value })}
           />
-          <div className="text-row-controls">
+          <div className="row-controls">
             <select
               aria-label={`Style of text ${i + 1}`}
               value={row.style}
@@ -122,9 +122,8 @@ export default function TextItemsEditor({ rows, onChange, styles, maxChars, maxI
       >
         + Add text
       </button>
-      <p className="small muted">
-        Times are in seconds of the finished video. Leave &quot;to&quot; empty to show it until
-        the end. Emojis can&apos;t be shown.
+      <p className="hint">
+        Times are in seconds. Leave &quot;to&quot; empty to show it until the end.
       </p>
     </fieldset>
   );

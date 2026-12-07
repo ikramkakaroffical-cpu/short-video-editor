@@ -28,6 +28,7 @@ function fakeBackend(initial: Status, reject?: { status: number; detail: string 
         accepted_extensions: [".mp4"],
         max_upload_bytes: 500 * 1024 * 1024,
         transitions: ["none", "fade"],
+        transition_seconds: 0.5,
         text_styles: ["bold", "clean", "highlight"],
         max_text_chars: 80,
         max_text_items: 10,

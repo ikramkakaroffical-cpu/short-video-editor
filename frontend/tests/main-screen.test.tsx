@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import ChatPanel from "@/app/components/ChatPanel";
@@ -102,6 +102,7 @@ function fakeBackend(
       accepted_extensions: ACCEPTED,
       max_upload_bytes: 500 * 1024 * 1024,
       transitions: TRANSITIONS,
+      transition_seconds: 0.5,
       text_styles: ["bold", "clean", "highlight"],
       max_text_chars: 80,
       max_text_items: options.maxTextItems ?? 10,
@@ -152,6 +153,143 @@ function fakeBackend(
   return { files, fetchMock };
 }
 
+// The video settings are in tabs (Text, Captions, Music, Transition): open one
+// the way a user would. A tab's name can end with a hint, like "Transition Fade".
+async function openTab(name: string) {
+  await userEvent.click(await screen.findByRole("tab", { name: new RegExp(`^${name}`) }));
+}
+
+describe("layout: timeline, video length, tabs", () => {
+  const LONG = { ...CLIP, id: "111111111111", name: "long.mp4", seconds: 15.05 };
+  const SHORT = { ...CLIP, id: "222222222222", name: "short.mp4", seconds: 5.09 };
+
+  it("shows one timeline block per clip, sized by its length (music left out)", async () => {
+    fakeBackend([LONG, SHORT, SONG]);
+    const { container } = render(<UploadPanel />);
+    await screen.findByText("long.mp4");
+    const blocks = Array.from(container.querySelectorAll<HTMLElement>(".timeline-block"));
+    expect(blocks).toHaveLength(2);
+    const widths = blocks.map((b) => parseFloat(b.style.width));
+    expect(widths[0]).toBeCloseTo((15.05 / 90) * 100, 1);
+    expect(widths[1]).toBeCloseTo((5.09 / 90) * 100, 1);
+  });
+
+  it("shows the video length the way players do: 15.05 + 5.09 - 0.5 s fade = 0:19", async () => {
+    fakeBackend([LONG, SHORT]);
+    render(<UploadPanel />);
+    const length = await screen.findByText("Video length");
+    expect(length.parentElement).toHaveTextContent("0:19");
+  });
+
+  it("a straight cut takes nothing off the length", async () => {
+    fakeBackend([LONG, SHORT]);
+    render(<UploadPanel />);
+    await openTab("Transition");
+    await userEvent.selectOptions(screen.getByLabelText("Between clips"), "none");
+    expect(screen.getByText("Video length").parentElement).toHaveTextContent("0:20");
+    expect(screen.getByRole("tab", { name: /^Transition/ })).toHaveTextContent("Cut");
+  });
+
+  it("tabs show what is set: text count, music on", async () => {
+    fakeBackend([CLIP, SONG]);
+    render(<UploadPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "+ Add text" }));
+    await userEvent.click(screen.getByRole("button", { name: "+ Add text" }));
+    expect(screen.getByRole("tab", { name: /^Text/ })).toHaveTextContent("Text2");
+    await openTab("Music");
+    await userEvent.selectOptions(screen.getByLabelText("Song"), "song.mp3");
+    expect(screen.getByRole("tab", { name: /^Music/ })).toHaveTextContent("MusicOn");
+  });
+
+  it("Home and End go to the first and last tab, and every tab points at a real panel", async () => {
+    fakeBackend([CLIP]);
+    render(<UploadPanel />);
+    const text = await screen.findByRole("tab", { name: /^Text/ });
+    text.focus();
+    await userEvent.keyboard("{End}");
+    expect(screen.getByRole("tab", { name: /^Transition/ })).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{Home}");
+    expect(text).toHaveAttribute("aria-selected", "true");
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(document.getElementById(tab.getAttribute("aria-controls")!)).not.toBeNull();
+    }
+  });
+
+  it("moves between tabs with the left and right arrow keys", async () => {
+    fakeBackend([CLIP]);
+    render(<UploadPanel />);
+    const text = await screen.findByRole("tab", { name: /^Text/ });
+    expect(text).toHaveAttribute("aria-selected", "true");
+    text.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tab", { name: /^Captions/ })).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+    expect(screen.getByRole("tab", { name: /^Transition/ })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("lists music last, in its own Music group, even if it was uploaded first", async () => {
+    fakeBackend([SONG, CLIP]);
+    render(<UploadPanel />);
+    await screen.findByText("beach.mp4");
+    const names = Array.from(document.querySelectorAll(".file-list .file-name")).map(
+      (el) => el.textContent
+    );
+    expect(names).toEqual(["beach.mp4", "song.mp3"]);
+    expect(screen.getByRole("heading", { name: "Music" })).toBeInTheDocument();
+  });
+
+  it("uploads a file dragged in from outside the page", async () => {
+    fakeBackend([CLIP]);
+    const { container } = render(<UploadPanel />);
+    await screen.findByText("beach.mp4");
+    const area = container.querySelector(".files")!;
+    const file = new File(["video bytes"], "dropped.mp4", { type: "video/mp4" });
+    fireEvent.dragOver(area, { dataTransfer: { types: ["Files"], files: [file] } });
+    fireEvent.drop(area, { dataTransfer: { types: ["Files"], files: [file] } });
+    expect(await screen.findByLabelText("Uploading dropped.mp4")).toBeInTheDocument();
+  });
+
+  it("does not upload things dragged on the page itself (previews, text, links)", async () => {
+    fakeBackend([CLIP]);
+    const { container } = render(<UploadPanel />);
+    await screen.findByText("beach.mp4");
+    // Previews can't be dragged at all, so they can't be dropped back in.
+    expect(container.querySelector("img.thumb")).toHaveAttribute("draggable", "false");
+    // Text or a link dragged on the page carries no files: nothing is uploaded.
+    const area = container.querySelector(".files")!;
+    fireEvent.drop(area, { dataTransfer: { types: ["text/plain", "text/uri-list"], files: [] } });
+    expect(FakeXHR.sent).toHaveLength(0);
+  });
+
+  it("accepts a file dropped anywhere in the files half, e.g. on the timeline", async () => {
+    fakeBackend([CLIP]);
+    const { container } = render(<UploadPanel />);
+    await screen.findByText("beach.mp4");
+    const timeline = container.querySelector(".timeline")!;
+    const file = new File(["video bytes"], "on-timeline.mp4", { type: "video/mp4" });
+    fireEvent.drop(timeline, { dataTransfer: { types: ["Files"], files: [file] } });
+    expect(await screen.findByLabelText("Uploading on-timeline.mp4")).toBeInTheDocument();
+  });
+
+  it("a file dropped elsewhere on the page doesn't make the browser leave the app", async () => {
+    fakeBackend([CLIP]);
+    render(<UploadPanel />);
+    await screen.findByText("beach.mp4");
+    // fireEvent returns false when the drop was prevented (the browser won't open the file).
+    const opened = fireEvent.drop(document.body, {
+      dataTransfer: { types: ["Files"], files: [new File(["x"], "a.mp4")] },
+    });
+    expect(opened).toBe(false);
+  });
+
+  it("with no files: a big choose-files area and no small Add files button", async () => {
+    fakeBackend([]);
+    render(<UploadPanel />);
+    expect(await screen.findByRole("button", { name: "Choose files" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "+ Add files" })).not.toBeInTheDocument();
+  });
+});
+
 describe("chat half", () => {
   it("shows a welcome message", () => {
     render(<ChatPanel />);
@@ -188,7 +326,8 @@ describe("make video bar", () => {
   it("offers the five transition styles, with Fade chosen", async () => {
     fakeBackend([CLIP]);
     render(<UploadPanel />);
-    const menu = await screen.findByLabelText("Between clips");
+    await openTab("Transition");
+    const menu = screen.getByLabelText("Between clips");
     expect(within(menu).getAllByRole("option").map((o) => o.textContent)).toEqual([
       "No transition (straight cut)", "Fade", "Dissolve", "Slide left", "Wipe left",
     ]);
@@ -212,7 +351,8 @@ describe("make video bar", () => {
       ],
     });
     render(<UploadPanel />);
-    await userEvent.selectOptions(await screen.findByLabelText("Between clips"), "wipeleft");
+    await openTab("Transition");
+    await userEvent.selectOptions(screen.getByLabelText("Between clips"), "wipeleft");
     await userEvent.click(screen.getByRole("button", { name: "Make video" }));
 
     const sent = fetchMock.mock.calls.find(
@@ -366,6 +506,7 @@ describe("captions from the voice", () => {
       captionJobs: [CAPTIONS_IDLE, DOWNLOADING, LISTENING, FOUND],
     });
     render(<UploadPanel />);
+    await openTab("Captions");
     await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
     expect(postedTo(fetchMock, "/api/captions")).toEqual({ clips: ["ffffffffffff"], transitions: [] });
 
@@ -379,6 +520,7 @@ describe("captions from the voice", () => {
   it("sends the corrected captions with the video, in the chosen style", async () => {
     const { fetchMock } = fakeBackend([SPEECH], { captionJobs: [CAPTIONS_IDLE, FOUND] });
     render(<UploadPanel />);
+    await openTab("Captions");
     await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
     const second = await screen.findByLabelText("Caption 2", {}, { timeout: 3000 });
     await userEvent.clear(second);
@@ -398,6 +540,7 @@ describe("captions from the voice", () => {
   it("removes a caption", async () => {
     const { fetchMock } = fakeBackend([SPEECH], { captionJobs: [CAPTIONS_IDLE, FOUND] });
     render(<UploadPanel />);
+    await openTab("Captions");
     await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
     await userEvent.click(await screen.findByRole("button", { name: "Remove caption 1" }, { timeout: 3000 }));
     await userEvent.click(screen.getByRole("button", { name: "Make video" }));
@@ -414,6 +557,7 @@ describe("captions from the voice", () => {
       }],
     });
     render(<UploadPanel />);
+    await openTab("Captions");
     await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
     expect(await screen.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(
       "couldn't hear any speech"
@@ -424,9 +568,12 @@ describe("captions from the voice", () => {
     const TWO_FOUND = { ...FOUND, clips: ["ffffffffffff", "aaaaaaaaaaaa"], transitions: ["fade"] };
     const { fetchMock } = fakeBackend([SPEECH, CLIP], { captionJobs: [CAPTIONS_IDLE, TWO_FOUND] });
     render(<UploadPanel />);
+    await openTab("Captions");
     await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
     await screen.findByLabelText("Caption 1", {}, { timeout: 3000 });
+    await openTab("Transition");
     await userEvent.selectOptions(screen.getByLabelText("Between clips"), "dissolve");
+    await openTab("Captions");
 
     expect(screen.getByText(/Your clips changed — please find the words again/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Caption 1")).not.toBeInTheDocument();
@@ -439,8 +586,11 @@ describe("captions from the voice", () => {
     const STILL_LISTENING = { ...TWO_FOUND, state: "listening", progress: 0.5, captions: [] };
     fakeBackend([SPEECH, CLIP], { captionJobs: [STILL_LISTENING, TWO_FOUND] });
     render(<UploadPanel />); // as if the page was just refreshed
+    await openTab("Captions");
     await screen.findByLabelText("Caption 1", {}, { timeout: 3000 });
+    await openTab("Transition");
     await userEvent.selectOptions(screen.getByLabelText("Between clips"), "wipeleft");
+    await openTab("Captions");
     expect(screen.getByText(/Your clips changed/)).toBeInTheDocument();
   });
 
@@ -448,6 +598,7 @@ describe("captions from the voice", () => {
     const options = { captionJobs: [CAPTIONS_IDLE, FOUND], findFails: false };
     fakeBackend([SPEECH], options);
     render(<UploadPanel />);
+    await openTab("Captions");
     await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
     const second = await screen.findByLabelText("Caption 2", {}, { timeout: 3000 });
     await userEvent.clear(second);
@@ -459,9 +610,38 @@ describe("captions from the voice", () => {
     expect(screen.getByLabelText("Caption 2")).toHaveValue("Welcome to my");
   });
 
+  it("shows a captions failure in the bottom bar while another tab is open", async () => {
+    fakeBackend([SPEECH], {
+      captionJobs: [CAPTIONS_IDLE, {
+        ...CAPTIONS_IDLE, state: "failed", message: "Finding the words didn't work. Please try again.",
+      }],
+    });
+    render(<UploadPanel />);
+    await openTab("Captions");
+    await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
+    await openTab("Music"); // the user looks elsewhere while it works
+    expect(await screen.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(
+      "Finding the words didn't work"
+    );
+    expect(screen.getByRole("tab", { name: /^Captions/ })).toHaveTextContent("Captions!");
+  });
+
+  it("warns in the bottom bar that captions will be left out after the clips change", async () => {
+    const TWO_FOUND = { ...FOUND, clips: ["ffffffffffff", "aaaaaaaaaaaa"], transitions: ["fade"] };
+    fakeBackend([SPEECH, CLIP], { captionJobs: [CAPTIONS_IDLE, TWO_FOUND] });
+    render(<UploadPanel />);
+    await openTab("Captions");
+    await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
+    await screen.findByLabelText("Caption 1", {}, { timeout: 3000 });
+    await openTab("Transition");
+    await userEvent.selectOptions(screen.getByLabelText("Between clips"), "dissolve");
+    expect(screen.getByRole("alert")).toHaveTextContent("Captions will be left out");
+  });
+
   it("can't make the video or delete files while listening", async () => {
     fakeBackend([SPEECH], { captionJobs: [CAPTIONS_IDLE, LISTENING, LISTENING, LISTENING] });
     render(<UploadPanel />);
+    await openTab("Captions");
     await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
     expect(screen.getByRole("button", { name: "Make video" })).toBeDisabled();
     await waitFor(() =>
@@ -481,14 +661,16 @@ describe("music", () => {
   it("explains how to add music when no music file is uploaded", async () => {
     fakeBackend([CLIP]);
     render(<UploadPanel />);
+    await openTab("Music");
     expect(await screen.findByText(/Upload a music file/)).toBeInTheDocument();
-    expect(screen.queryByLabelText("Music")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Song")).not.toBeInTheDocument();
   });
 
   it("has no music unless the user picks a song", async () => {
     const { fetchMock } = fakeBackend([CLIP, SONG]);
     render(<UploadPanel />);
-    expect(await screen.findByLabelText("Music")).toHaveValue("");
+    await openTab("Music");
+    expect(await screen.findByLabelText("Song")).toHaveValue("");
     expect(screen.queryByLabelText("Music volume")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Make video" }));
     expect(sentPlan(fetchMock).music).toBeUndefined();
@@ -497,7 +679,8 @@ describe("music", () => {
   it("sends the chosen song and volume (Medium unless changed)", async () => {
     const { fetchMock } = fakeBackend([CLIP, SONG]);
     render(<UploadPanel />);
-    await userEvent.selectOptions(await screen.findByLabelText("Music"), "song.mp3");
+    await openTab("Music");
+    await userEvent.selectOptions(await screen.findByLabelText("Song"), "song.mp3");
     const volume = screen.getByLabelText("Music volume");
     expect(volume).toHaveValue("medium");
     expect(within(volume).getAllByRole("option").map((o) => o.textContent)).toEqual([
@@ -511,7 +694,8 @@ describe("music", () => {
   it("doesn't send a song that was deleted after choosing it", async () => {
     const { fetchMock } = fakeBackend([CLIP, SONG]);
     render(<UploadPanel />);
-    await userEvent.selectOptions(await screen.findByLabelText("Music"), "song.mp3");
+    await openTab("Music");
+    await userEvent.selectOptions(await screen.findByLabelText("Song"), "song.mp3");
     await userEvent.click(screen.getByRole("button", { name: "Delete song.mp3" }));
     await waitFor(() => expect(screen.queryByText("song.mp3")).not.toBeInTheDocument());
     await userEvent.click(screen.getByRole("button", { name: "Make video" }));
@@ -525,9 +709,9 @@ describe("uploads half", () => {
     render(<UploadPanel />);
 
     expect(await screen.findByText("beach.mp4")).toBeInTheDocument();
-    expect(screen.getByText("0:12 · 2.3 MB")).toBeInTheDocument();
-    expect(screen.getByText("1:35 · 2.9 MB")).toBeInTheDocument();
-    expect(screen.getByText("Clips: 0:12 of 1:30")).toBeInTheDocument(); // music not counted
+    expect(screen.getByText("Video, 0:12, 2.3 MB")).toBeInTheDocument();
+    expect(screen.getByText("Music, 1:35, 2.9 MB")).toBeInTheDocument();
+    expect(screen.getByText("0:12 of 1:30 used")).toBeInTheDocument(); // music not counted
   });
 
   it("shows a preview for clips and an icon for music", async () => {
@@ -550,7 +734,7 @@ describe("uploads half", () => {
   it("labels pictures and shows their length", async () => {
     fakeBackend([{ ...CLIP, id: "dddddddddddd", name: "photo.jpg", kind: "picture", seconds: 3 }]);
     render(<UploadPanel />);
-    expect(await screen.findByText("Picture · 0:03 · 2.3 MB")).toBeInTheDocument();
+    expect(await screen.findByText("Picture, 0:03, 2.3 MB")).toBeInTheDocument();
   });
 
   it("says when there are no files yet", async () => {
@@ -647,7 +831,8 @@ describe("uploads half", () => {
       const names = Array.from(document.querySelectorAll(".file-list .file-name")).map(
         (el) => el.textContent
       );
-      expect(names).toEqual(["second.mp4", "song.mp3", "beach.mp4"]);
+      // Clips in their new order; music is always listed last, on its own.
+      expect(names).toEqual(["second.mp4", "beach.mp4", "song.mp3"]);
     });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/uploads/order",
