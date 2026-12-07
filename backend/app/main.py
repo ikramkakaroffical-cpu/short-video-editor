@@ -362,7 +362,12 @@ def create_app(
 
     @app.get("/api/video")
     def video_status() -> VideoJob:
-        return maker.status()
+        """The video job. A finished video stays until the app restarts (so the
+        page can still show it after a refresh), unless its file is gone."""
+        job = maker.status()
+        if job.state == "done" and (job.video is None or maker.video_path(job.video) is None):
+            return VideoJob()
+        return job
 
     @app.post("/api/video", status_code=202)
     def make_video(body: MakeVideoRequest) -> VideoJob:
@@ -479,11 +484,13 @@ def create_app(
         return ChatReply(reply=answer.reply, edit=edit if changed else None, action=action, note=note)
 
     @app.get("/api/videos/{name}")
-    def get_video(name: str) -> FileResponse:
+    def get_video(name: str, download: bool = False) -> FileResponse:
+        """The finished MP4: played in the page, or saved (?download=1, which
+        tells the browser to save it under its own name)."""
         path = maker.video_path(name)
         if path is None:
             raise HTTPException(404, "That video was not found.")
-        return FileResponse(path, media_type="video/mp4")
+        return FileResponse(path, media_type="video/mp4", filename=name if download else None)
 
     # The page itself. Mounted last so the /api routes above take priority.
     if frontend_dir.is_dir():

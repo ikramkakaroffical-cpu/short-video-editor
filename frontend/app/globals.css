@@ -13,6 +13,7 @@
   /* Tints of the scheme's own colours (no new colours). */
   --accent-soft: rgba(79, 140, 255, 0.14);
   --hover: rgba(242, 244, 248, 0.04);
+  --dim: rgba(15, 17, 21, 0.85); /* the background colour, see-through: behind the video player */
 
   /* Spacing scale */
   --s1: 4px;
@@ -115,6 +116,7 @@ h2 {
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
+  text-decoration: none; /* also used on links, like Save video */
 }
 
 .button.secondary {
@@ -754,5 +756,63 @@ progress {
   * {
     transition: none !important;
     animation: none !important;
+  }
+}
+
+/* ---------- Video player (a window over the page) ---------- */
+
+.player-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--s4);
+  background: var(--dim);
+}
+
+.player-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  max-width: 100%;
+  max-height: 100%;
+  padding: var(--s4);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-panel);
+  outline: none; /* it only holds the focus after a click on an empty part */
+}
+
+/* The tall Shorts shape, as big as the window allows (leaving room for the buttons). */
+.player-video {
+  display: block;
+  height: min(calc(100vh - 140px), 860px);
+  aspect-ratio: 9 / 16;
+  max-width: 100%;
+  object-fit: contain;
+  background: var(--background);
+  border-radius: var(--r-control);
+}
+
+.player-problem {
+  max-width: 320px;
+}
+
+.player-actions {
+  display: flex;
+  gap: var(--s2);
+  justify-content: flex-end;
+}
+
+@media (max-width: 900px) {
+  .player-video {
+    height: auto;
+    width: min(100%, calc((100vh - 140px) * 9 / 16));
+  }
+
+  .player-actions .button {
+    flex: 1;
   }
 }

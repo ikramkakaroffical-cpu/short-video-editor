@@ -8,7 +8,6 @@ import {
   getVideoJob,
   isListening,
   startVideo,
-  videoUrl,
   type CaptionJob,
   type ChatOrder,
   type ChatSettings,
@@ -23,6 +22,7 @@ import { usePolling } from "@/lib/usePolling";
 import CaptionsEditor, { toCaptionRows, type CaptionRow } from "./CaptionsEditor";
 import MusicPicker from "./MusicPicker";
 import TextItemsEditor, { newTextRow, toTextItems, type TextRow } from "./TextItemsEditor";
+import VideoPlayer from "./VideoPlayer";
 
 // The video settings in tabs (text, captions, music, transition) and a bar that
 // always shows the video's length and the Make video button. Joins the clips
@@ -102,6 +102,7 @@ export default function MakeVideoBar({
   const [captionStyle, setCaptionStyle] = useState("clean");
   const [chosenSong, setChosenSong] = useState("");
   const [musicLevel, setMusicLevel] = useState(settings.default_music_level);
+  const [playerOpen, setPlayerOpen] = useState(false);
   const tabRefs = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
 
   const songs = settings.files.filter((f) => f.kind === "music");
@@ -109,6 +110,7 @@ export default function MakeVideoBar({
   const songId = songs.some((s) => s.id === chosenSong) ? chosenSong : "";
 
   const running = job?.state === "running";
+  const finished = job?.state === "done" ? job.video : null; // the newest video's name
   const listening = isListening(captionJob);
   const planWith = (style: string): ClipPlan => ({
     clips: clips.map((c) => c.id),
@@ -127,11 +129,12 @@ export default function MakeVideoBar({
     settings.transition_seconds
   );
 
-  // After a page refresh, pick up work still in progress. (Older finished
-  // results are not shown again: the files may have changed since.)
+  // After a page refresh, pick up work still in progress, and the newest
+  // finished video (offered with Watch video, not opened by itself).
+  // Older caption results are not shown again: the clips may have changed since.
   useEffect(() => {
     getVideoJob()
-      .then((j) => j.state === "running" && setJob(j))
+      .then((j) => (j.state === "running" || j.state === "done") && setJob(j))
       .catch((e: Error) => setError(e.message));
     getCaptionJob()
       .then((j) => isListening(j) && setCaptionJob(j))
@@ -145,6 +148,8 @@ export default function MakeVideoBar({
   const onVideoAnswer = useCallback((j: VideoJob) => {
     setJob(j);
     setError(null); // the backend answered, so an older error no longer applies
+    // Only asked while a video is being made, so this is the moment it finished.
+    if (j.state === "done" && j.video) setPlayerOpen(true);
   }, []);
   const onCaptionAnswer = useCallback((j: CaptionJob) => {
     setCaptionJob(j);
@@ -169,6 +174,7 @@ export default function MakeVideoBar({
   // on screen until the next render).
   async function make(choice: Choice = { transition, textRows, songId, musicLevel, captionStyle }) {
     setError(null);
+    setPlayerOpen(false); // a new video replaces the one shown
     try {
       const clipPlan = planWith(choice.transition);
       const captions =
@@ -378,14 +384,15 @@ export default function MakeVideoBar({
             {captionNotice}
           </p>
         )}
-        {job?.state === "done" && job.video && (
+        {finished && (
           <p className="small">
             Your video is ready.{" "}
-            <a href={videoUrl(job.video)} target="_blank" rel="noreferrer">
-              Open video
-            </a>
+            <button type="button" className="link-button" onClick={() => setPlayerOpen(true)}>
+              Watch video
+            </button>
           </p>
         )}
+        {playerOpen && finished && <VideoPlayer name={finished} onClose={() => setPlayerOpen(false)} />}
         {(error || job?.state === "failed") && (
           <p className="error small" role="alert">
             {error ?? job?.message}

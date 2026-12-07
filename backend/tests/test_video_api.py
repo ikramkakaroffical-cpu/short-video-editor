@@ -70,6 +70,44 @@ def test_make_a_video_and_download_it(client, media):
     assert video.status_code == 200
     assert video.headers["content-type"] == "video/mp4"
     assert len(video.content) > 1000
+    assert "attachment" not in video.headers.get("content-disposition", "")  # plays in the page
+
+
+@pytest.fixture
+def finished(client, media):
+    """A finished video: its job."""
+    clip = upload(client, media["wide_with_sound"])
+    client.post("/api/video", json={"clips": [clip], "transitions": []})
+    job = wait_until_finished(client)
+    assert job["state"] == "done"
+    return job
+
+
+def test_the_finished_video_is_still_there_after_a_refresh(client, finished):
+    again = client.get("/api/video").json()
+    assert again["state"] == "done"
+    assert again["video"] == finished["video"]
+
+
+def test_save_downloads_the_video_under_its_own_name(client, finished):
+    name = finished["video"]
+    saved = client.get(f"/api/videos/{name}?download=1")
+    assert saved.status_code == 200
+    assert saved.headers["content-disposition"] == f'attachment; filename="{name}"'
+    assert saved.content == client.get(f"/api/videos/{name}").content
+
+
+def test_the_player_can_jump_to_any_point(client, finished):
+    part = client.get(f"/api/videos/{finished['video']}", headers={"Range": "bytes=0-99"})
+    assert part.status_code == 206
+    assert part.headers["content-range"].startswith("bytes 0-99/")
+    assert len(part.content) == 100
+
+
+def test_a_deleted_video_is_no_longer_offered(client, finished, maker):
+    (maker.folder / finished["video"]).unlink()
+    assert client.get("/api/video").json()["state"] == "idle"
+    assert client.get(f"/api/videos/{finished['video']}?download=1").status_code == 404
 
 
 @pytest.mark.parametrize(
@@ -191,6 +229,7 @@ def test_bad_text_is_refused_before_starting(client, media, text, message):
 def test_unsafe_video_names_are_refused(client):
     for name in ["..%2Fapi_key.json", "video.mp4", "video-20260101-120000.mp4"]:
         assert client.get(f"/api/videos/{name}").status_code == 404
+        assert client.get(f"/api/videos/{name}?download=1").status_code == 404
 
 
 def test_half_made_videos_are_cleaned_up_on_start(tmp_path, maker):

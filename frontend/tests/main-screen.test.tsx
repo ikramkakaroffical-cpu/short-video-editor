@@ -581,9 +581,9 @@ describe("make video bar", () => {
     );
 
     expect(await screen.findByText("Making your video… 40%", {}, { timeout: 3000 })).toBeInTheDocument();
-    const link = await screen.findByRole("link", { name: "Open video" }, { timeout: 3000 });
-    expect(link).toHaveAttribute("href", "/api/videos/video-20261206-120000.mp4");
-    expect(link).toHaveAttribute("target", "_blank");
+    // The player opens by itself when the video is ready.
+    expect(await screen.findByRole("dialog", { name: "Your video" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByText(/Your video is ready/)).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Delete beach.mp4" })).toBeEnabled()
     );
@@ -600,14 +600,23 @@ describe("make video bar", () => {
     );
   });
 
-  it("doesn't show an old 'ready' message again after a refresh", async () => {
+  it("after a refresh, offers the newest video without opening it", async () => {
     fakeBackend([CLIP], {
       jobs: [{ state: "done", progress: 1, video: "video-20261206-120000.mp4", message: null }],
     });
     render(<UploadPanel />);
-    await screen.findByRole("button", { name: "Make video" });
-    await waitFor(() => expect(screen.queryByRole("link", { name: "Open video" })).not.toBeInTheDocument());
+    await userEvent.click(await screen.findByRole("button", { name: "Watch video" }));
+    expect(screen.getByRole("dialog", { name: "Your video" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Make video" })).toBeEnabled();
+  });
+
+  it("after a refresh, doesn't show an old failure again", async () => {
+    fakeBackend([CLIP], {
+      jobs: [{ state: "failed", progress: 0, video: null, message: "The video couldn't be made." }],
+    });
+    render(<UploadPanel />);
+    await screen.findByRole("button", { name: "Make video" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("picks up a video that was already being made after a refresh", async () => {
@@ -1070,5 +1079,92 @@ describe("uploads half", () => {
       "/api/uploads/aaaaaaaaaaaa",
       expect.objectContaining({ method: "DELETE" })
     );
+  });
+});
+
+describe("watching and saving the video", () => {
+  const NAME = "video-20261206-120000.mp4";
+  const DONE: Job = { state: "done", progress: 1, video: NAME, message: null };
+
+  // Make a video and wait for the player to open by itself.
+  async function makeAndWatch() {
+    fakeBackend([CLIP], { jobs: [IDLE, { ...IDLE, state: "running" }, DONE] });
+    render(<UploadPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Make video" }));
+    return screen.findByRole("dialog", { name: "Your video" }, { timeout: 3000 });
+  }
+
+  it("plays the video in the tall player, with a Save button that downloads it", async () => {
+    const player = await makeAndWatch();
+    const video = player.querySelector("video")!;
+    expect(video).toHaveAttribute("src", `/api/videos/${NAME}`);
+    expect(video).toHaveAttribute("controls");
+    expect(video).not.toHaveAttribute("autoplay"); // the user presses play
+    const save = within(player).getByRole("link", { name: "Save video" });
+    expect(save).toHaveAttribute("href", `/api/videos/${NAME}?download=1`);
+    expect(save).toHaveAttribute("download", NAME);
+    expect(save).toHaveFocus(); // focus goes into the window
+    expect(document.body.style.overflow).toBe("hidden"); // the page behind doesn't scroll
+  });
+
+  it("closes with Close, and Watch video opens it again", async () => {
+    await makeAndWatch();
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(document.body.style.overflow).toBe("");
+    await userEvent.click(screen.getByRole("button", { name: "Watch video" }));
+    expect(screen.getByRole("dialog", { name: "Your video" })).toBeInTheDocument();
+  });
+
+  it("closes with Esc", async () => {
+    await makeAndWatch();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("closes with a click outside the window, but not inside it", async () => {
+    const player = await makeAndWatch();
+    fireEvent.mouseDown(player);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.mouseDown(player.parentElement!);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("Esc still closes it after a click on an empty part of the window", async () => {
+    const player = await makeAndWatch();
+    await userEvent.click(player); // the padding, not a button
+    expect(player).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps Tab inside the window", async () => {
+    const player = await makeAndWatch();
+    const video = player.querySelector("video")!;
+    const close = within(player).getByRole("button", { name: "Close" });
+    close.focus();
+    await userEvent.tab();
+    expect(video).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(close).toHaveFocus();
+  });
+
+  it("says so if the video can't be loaded", async () => {
+    const player = await makeAndWatch();
+    fireEvent.error(player.querySelector("video")!);
+    expect(within(player).getByRole("alert")).toHaveTextContent("couldn't be loaded");
+    expect(within(player).getByRole("button", { name: "Close" })).toBeInTheDocument();
+  });
+
+  it("opens the player for a video the chat made too", async () => {
+    fakeBackend([CLIP], {
+      jobs: [IDLE, DONE],
+      chat: [chatReply({ reply: "Making it now.", action: "make_video" })],
+    });
+    render(<MainScreen keyHint="…abcd" onChangeKey={() => {}} />);
+    await screen.findByText("beach.mp4");
+    await userEvent.type(screen.getByLabelText("Message"), "make it");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByRole("dialog", { name: "Your video" }, { timeout: 3000 })).toBeInTheDocument();
   });
 });
