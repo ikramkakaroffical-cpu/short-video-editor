@@ -26,14 +26,33 @@ Done and merged into `main` (one PR each):
 | NOED-6 | Step 6: music (ducked under the voice) | #7 |
 | NOED-7 | Step 7: the chat does the work (Claude fills the settings, then makes the video or finds the words) | #10 |
 | NOED-9 | Step 8: watch and download (player window, Save video) | #11 |
+| — | Friendlier chat (asked by the user; no Jira issue) | #12 |
 
-Still to build, in Jira's order:
+Still to build, in this order (each needs the one before; NOED-10 stays last so the guide describes everything):
 
 | Jira | Step | What it asks |
 |---|---|---|
+| NOED-12 | Step 10: The chat sees your clips | Still pictures (about one every 2 s) and the spoken words (found on the PC) become a short timed summary of each clip, made once at upload by Claude and saved. Every chat message includes the summaries, so the user can ask "what's in my clips?" or "put the clip where the dog jumps first". Pictures go to Anthropic (say so in the README and the page); sound never leaves the PC. |
+| NOED-13 | Step 11: Cut clips any way | The edit plan becomes pieces of clips (clip, from, to, speed): trim, remove a middle part, split and reuse, speed up / slow down, "make it 30 seconds", "a 20-second highlight of the best parts". The right half shows the pieces so the user can fix them by hand. |
+| NOED-14 | Step 12: Size and quality | Per piece: fit (black bars) or fill (zoom, never stretched), and which part stays in view (left / centre / right, or chosen by the chat from what it saw). File size: Best / Smaller / Smallest. |
 | NOED-10 | Step 9: Share it | Public guide with both ways (Docker and without), how to add the key, upload, make the first video; a short demo. |
 
-NOED-1 is the project summary, not a build step. There is no NOED-8.
+NOED-1 is the project summary, not a build step. There is no NOED-8. The full Jira text of each issue has the user's decisions; read it before building.
+
+### How we got here (step by step)
+
+1. **PR #1 (NOED-2):** the app opens: API key page, FastAPI + Next.js static export, Docker and local scripts.
+2. **PR #2 (NOED-3):** the screen: chat half and uploads half, file list, uploads with progress.
+3. **PR #3 (NOED-4):** join clips into one tall video with transitions; the edit plan and background video jobs.
+4. **PR #4 (NOED-5):** text in three ready styles (Bold, Clean, Highlight).
+5. **PR #5 (NOED-11):** captions from the voice, made on the PC with faster-whisper; the user corrects them.
+6. **PR #6:** this CLAUDE.md brought up to date with the full current state.
+7. **PR #7 (NOED-6):** background music, quieter than the voice and ducked under it.
+8. **PRs #8 and #9:** redesign: visible file list with a timeline, settings in tabs fixed at the bottom, the file list scrolls above them. (Lesson: wait until every commit is pushed before telling the user a PR is ready to merge.)
+9. **PR #10 (NOED-7):** the chat does the work: Claude (Structured Outputs) fills the settings; the page applies them, then makes the video or finds the words.
+10. **PR #11 (NOED-9):** the player window with Save video; the newest video stays after a refresh.
+11. **PR #12 (no Jira, asked by the user):** friendlier chat: warm and lively, but short and simple ("How you talk" in the prompt), waiting lines, softer notes.
+12. **Next:** NOED-12, NOED-13, NOED-14 (planned with the user to make the app much more powerful), then NOED-10. From here on the user wants to build in autonomous mode (Ralph loop + YOLO), see "Working in autonomous mode".
 
 ### What the user sees
 
@@ -184,7 +203,29 @@ How this has been done for every feature so far:
 - **Jira:** site `ikramsworkspace-09a3afb7.atlassian.net`, project `NOED`. Move the issue to **In Progress** when starting (transition id `21`) and to **Done** when the PR is open (transition id `31`).
 - **Git:** start from an up-to-date `main` (check the previous PR is merged first), work on a branch named `feature/NOED-<n>-<short-name>`, and open a PR into `main` on `github.com/ikramkakaroffical-cpu/short-video-editor`. The user reviews and merges.
 - **Every feature:** test the real app both ways (with Docker and without), run the 3 code reviewers, and update this CLAUDE.md ("Current state") and the README in the same PR.
-- **Before committing:** check that no `.env`, `data/`, `.run/`, key or model files are staged.
+- **Before committing:** check that no `.env`, `data/`, `.run/`, `.ralph/`, key or model files are staged. Never commit `screenshot.png` (the user's own file in the root): stage files by name, never `git add -A`.
+
+### Working in autonomous mode (Ralph loop + YOLO)
+
+From NOED-12 on, the user may build a feature in a loop that runs on its own: the **ralph-loop** plugin (`/ralph-loop "<task>" --max-iterations N --completion-promise "DONE"`, stop with `/cancel-ralph`) or the built-in `/goal`, often with **YOLO** (`claude --dangerously-skip-permissions`: no permission prompts at all).
+
+**In a loop, the normal "wait for the user" rules change:**
+- The loop's task text naming a Jira issue counts as the user saying "go on implement it". Work only on that issue.
+- Don't stop to wait for "next" between steps. Questions the user would normally answer: use the decisions in the Jira issue; if something is still open, pick the recommended/simplest option and list it under "Decisions I made" in the PR description.
+- Keep notes for the next round in `.ralph/progress.md` (git-ignored): what is done, what is next, what failed. Read it (and `git log`) at the start of every round.
+- Still follow the whole process: feature-dev steps, tests, test the real app both ways, the 3 code reviewers (fix what they find), CLAUDE.md and README, PR, Jira Done.
+- Only write the completion word (e.g. `DONE`) when all of that is really finished and every test passes. Never write it to escape the loop.
+
+**Hard rules, even in YOLO mode (no one is asked, so these are the only brakes):**
+- **The user's files:** never delete, move or overwrite anything in `data/uploads`, `data/outputs`, `data/models` or `data/api_key.json`. Test with your own uploads and delete only the ids you created (and only the videos you made).
+- **Git:** never merge a PR, never push to `main`, never force-push, never rewrite or delete branches, never `git reset --hard` or `git clean` on files you didn't create. Work on `feature/NOED-<n>-<name>` and stop at "PR opened".
+- **Secrets:** never print, log or commit the API key or `.env`; run the secret check before every commit.
+- **The PC:** stay inside this project folder. No system installs, no changes outside the repo (other course folders are on the same Desktop), no changing Claude Code settings or permissions.
+- **Jira:** only move the loop's own issue (In Progress `21` at start, Done `31` when the PR is open). Don't create, edit or start other issues.
+- **The app:** the loop may start/stop the app (local or Docker) to test it; leave it running at the end and say which way.
+- If a rule would be broken to go on, stop, write why in `.ralph/progress.md` and in the reply, and don't write the completion word.
+
+**Before a YOLO run, the user should:** merge the previous PR, make a copy of `data/` somewhere safe, and start with a low `--max-iterations` (for example 5) to see the cost of one round.
 
 ## AI design
 
