@@ -185,6 +185,7 @@ The built frontend (`frontend/out/`) is served at `/`.
 
 - **The user's own files are in `data/`.** The user uses the app between features. When testing the real app, upload your own test files, delete only the ids you uploaded, and never clear `data/uploads`, `data/outputs` or `data/models`. Before stopping a running app or container, check whether the user started it, and ask.
 - **PowerShell 5.1 mangles quotes in arguments to programs.** Use `git commit -F <file>` for commit messages, `gh pr create --body-file <file>` for PR text, and script files instead of `python -c` or `sh -c` with quotes. `gh ... --jq` with quotes also breaks; pipe to `ConvertFrom-Json` instead.
+- **`git push` can hang forever from a tool:** Git's credential helper tries to open a sign-in window nobody sees. Push with `GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never timeout 90 git push ...`; it then uses the saved GitHub login and goes through.
 - **Starting the local app from a tool can hang the tool** (the hidden backend keeps the output pipe open). Run the start script with `Start-Process ... -RedirectStandardOutput <file> -PassThru` and `.WaitForExit()`, or in the background.
 - **Docker Desktop sometimes stops** on this PC; the start script then says "Docker is not running". A first `docker build` can also fail once on a network hiccup; building again works.
 - **Frontend test timing:** the "busy" state reaches the file list one render later, so tests check it with `waitFor`.
