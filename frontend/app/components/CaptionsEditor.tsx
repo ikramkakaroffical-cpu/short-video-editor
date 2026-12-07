@@ -48,7 +48,7 @@ export default function CaptionsEditor({
 
   return (
     <fieldset className="text-items" disabled={disabled}>
-      <legend>Captions from the voice</legend>
+      <legend className="visually-hidden">Captions from the voice</legend>
       <div className="row-controls">
         <select
           aria-label="Caption style"
@@ -98,7 +98,7 @@ export default function CaptionsEditor({
 
       {!busy && !stale && rows.length > 0 && (
         <>
-          <p className="small muted">
+          <p className="hint">
             {job?.language ? `Heard: ${languageName(job.language)}. ` : ""}
             Fix any wrong word below. Empty a line to leave it out.
           </p>
@@ -129,9 +129,8 @@ export default function CaptionsEditor({
       )}
 
       {!busy && !rows.length && !stale && job?.state !== "no_speech" && (
-        <p className="small muted">
-          The app listens to the voices in your clips on this computer and writes the words for
-          you. The first time, it downloads a speech model once, which can take a few minutes.
+        <p className="hint">
+          Writes the spoken words for you, on this computer. The first time takes a few minutes.
         </p>
       )}
     </fieldset>

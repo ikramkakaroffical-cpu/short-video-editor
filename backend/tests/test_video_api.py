@@ -31,9 +31,9 @@ def wait_until_finished(client, seconds=60):
 # --- order ---
 
 def test_list_offers_the_transitions(client):
-    assert client.get("/api/uploads").json()["transitions"] == [
-        "none", "fade", "dissolve", "slideleft", "wipeleft",
-    ]
+    listing = client.get("/api/uploads").json()
+    assert listing["transitions"] == ["none", "fade", "dissolve", "slideleft", "wipeleft"]
+    assert listing["transition_seconds"] == 0.5  # so the page can show the video's length
 
 
 def test_new_order_is_saved_and_kept(client, media):

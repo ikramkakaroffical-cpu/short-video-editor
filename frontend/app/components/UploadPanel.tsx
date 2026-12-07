@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import {
   deleteUpload,
   listUploads,
@@ -12,8 +12,10 @@ import {
 } from "@/lib/api";
 import { formatDuration, formatSize } from "@/lib/format";
 import MakeVideoBar from "./MakeVideoBar";
+import Timeline from "./Timeline";
 
-// The uploads half: a drop area, files being uploaded, and the uploaded list.
+// The right half: your files (with a timeline of their lengths), then the
+// video settings and the Make video bar. Files can be dropped anywhere on the list.
 
 type Pending = { key: number; name: string; progress: number; error: string | null };
 
@@ -36,6 +38,53 @@ function problemWith(file: File, limits: UploadList | null): string | null {
   return null;
 }
 
+/** "Video, 0:15, 24 MB" — what a file is, how long, and how big. */
+function describe(file: UploadedFile): string {
+  const kind = { video: "Video", picture: "Picture", music: "Music" }[file.kind];
+  return `${kind}, ${formatDuration(file.seconds)}, ${formatSize(file.size)}`;
+}
+
+/** One uploaded file: its preview, name and details, then its buttons. */
+function FileRow({ file, children }: { file: UploadedFile; children: ReactNode }) {
+  return (
+    <li className="file-row">
+      {file.has_thumbnail ? (
+        // draggable={false}: dropping a preview back on the list must not upload it.
+        // eslint-disable-next-line @next/next/no-img-element -- static export: plain img
+        <img className="thumb" src={thumbnailUrl(file.id)} alt="" draggable={false} />
+      ) : (
+        <span className="thumb icon" aria-hidden="true">
+          {file.kind === "music" ? "♪" : "▶"}
+        </span>
+      )}
+      <span className="file-info">
+        <span className="file-name">{file.name}</span>
+        <span className="file-meta">{describe(file)}</span>
+      </span>
+      <span className="row-actions">{children}</span>
+    </li>
+  );
+}
+
+function DeleteButton(props: {
+  file: UploadedFile;
+  disabled: boolean;
+  onDelete: (file: UploadedFile) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="icon-button delete"
+      aria-label={`Delete ${props.file.name}`}
+      title="Delete"
+      disabled={props.disabled}
+      onClick={() => props.onDelete(props.file)}
+    >
+      ✕
+    </button>
+  );
+}
+
 export default function UploadPanel() {
   const [list, setList] = useState<UploadList | null>(null);
   const [pending, setPending] = useState<Pending[]>([]);
@@ -43,6 +92,9 @@ export default function UploadPanel() {
   const [dragging, setDragging] = useState(false);
   const [videoBusy, setVideoBusy] = useState(false); // a video is being made
   const inputRef = useRef<HTMLInputElement>(null);
+  // True while something on this page is being dragged (not a file from outside),
+  // so dropping it back onto the list can't upload it again.
+  const draggingFromPage = useRef(false);
   const queue = useRef(Promise.resolve()); // uploads run one at a time, in order
   const latestRequest = useRef(0); // so an older, slower list answer can't win
 
@@ -65,7 +117,10 @@ export default function UploadPanel() {
   }, []);
 
   // The files that are joined into the video: clips and pictures, in list order.
+  // Music is not joined, so it is listed on its own, after them.
   const clips = list?.files.filter((f) => f.kind !== "music") ?? [];
+  const songs = list?.files.filter((f) => f.kind === "music") ?? [];
+  const empty = list !== null && list.files.length === 0 && pending.length === 0;
 
   function update(key: number, change: Partial<Pending>) {
     setPending((p) => p.map((item) => (item.key === key ? { ...item, ...change } : item)));
@@ -119,35 +174,46 @@ export default function UploadPanel() {
     }
   }
 
+  // Only files dragged in from outside the page (e.g. from the desktop) are uploaded.
+  function isFileFromOutside(event: DragEvent): boolean {
+    return !draggingFromPage.current && Array.from(event.dataTransfer.types).includes("Files");
+  }
+
+  function handleDragOver(event: DragEvent) {
+    if (!isFileFromOutside(event)) return; // not allowed to drop here
+    event.preventDefault();
+    setDragging(true);
+  }
+
   function handleDrop(event: DragEvent) {
     event.preventDefault();
     setDragging(false);
+    if (!isFileFromOutside(event)) return;
     addFiles(event.dataTransfer.files);
   }
 
   function handleDragLeave(event: DragEvent) {
-    // Moving over the button or text inside the area also counts as "leaving";
+    // Moving over a row or button inside the area also counts as "leaving";
     // only react when the pointer really leaves the area.
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
   }
 
-  return (
-    <section className="panel uploads" aria-label="Your files">
-      <h2>Your files</h2>
+  const chooseFiles = () => inputRef.current?.click();
 
-      <div
-        className={`drop-zone${dragging ? " dragging" : ""}`}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
-      >
-        <p>Drag clips, pictures or music here</p>
-        <button type="button" className="button" onClick={() => inputRef.current?.click()}>
-          Choose files
-        </button>
+  return (
+    <section
+      className="panel uploads"
+      aria-label="Your files"
+      onDragStart={() => (draggingFromPage.current = true)}
+      onDragEnd={() => (draggingFromPage.current = false)}
+    >
+      <header className="panel-header">
+        <h2>Your files</h2>
+        {!empty && (
+          <button type="button" className="button secondary" onClick={chooseFiles}>
+            + Add files
+          </button>
+        )}
         <input
           ref={inputRef}
           type="file"
@@ -160,60 +226,71 @@ export default function UploadPanel() {
             e.target.value = ""; // so the same file can be chosen again
           }}
         />
-        {list && (
-          <p className="small muted">
-            Videos, pictures and music. Up to {formatSize(list.max_upload_bytes)} each.
-          </p>
-        )}
-      </div>
+      </header>
 
-      {list && (
-        <p className="small muted total">
-          Clips: {formatDuration(list.clip_seconds)} of {formatDuration(list.max_clip_seconds)}
-        </p>
+      {list && !empty && (
+        <Timeline clips={clips} usedSeconds={list.clip_seconds} maxSeconds={list.max_clip_seconds} />
       )}
+
       {listError && (
-        <p className="error" role="alert">
+        <p className="error notice" role="alert">
           {listError}
         </p>
       )}
 
-      <ul className="file-list">
-        {pending.map((item) => (
-          <li key={`pending-${item.key}`} className="file-row">
-            <span className="thumb icon" aria-hidden="true">⇪</span>
-            <span className="file-info">
-              <span className="file-name">{item.name}</span>
-              {item.error ? (
-                <span className="error small" role="alert">
-                  {item.error}
-                </span>
-              ) : (
-                <progress value={item.progress} max={1} aria-label={`Uploading ${item.name}`} />
-              )}
-            </span>
-            {item.error && (
-              <button
-                type="button"
-                className="link-button"
-                onClick={() => setPending((p) => p.filter((x) => x.key !== item.key))}
-              >
-                Dismiss
-              </button>
+      <div
+        className={`files${dragging ? " dragging" : ""}`}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+      >
+        {empty ? (
+          <div className="empty-files">
+            <p className="empty-title">No files yet.</p>
+            <p className="muted">Drag clips, pictures or music here, or</p>
+            <button type="button" className="button" onClick={chooseFiles}>
+              Choose files
+            </button>
+            {list && (
+              <p className="small muted">
+                Videos, pictures and music. Up to {formatSize(list.max_upload_bytes)} each.
+              </p>
             )}
-          </li>
-        ))}
+          </div>
+        ) : (
+          <ul className="file-list">
+            {pending.map((item) => (
+              <li key={`pending-${item.key}`} className="file-row">
+                <span className="thumb icon" aria-hidden="true">⇪</span>
+                <span className="file-info">
+                  <span className="file-name">{item.name}</span>
+                  {item.error ? (
+                    <span className="error small" role="alert">
+                      {item.error}
+                    </span>
+                  ) : (
+                    <progress value={item.progress} max={1} aria-label={`Uploading ${item.name}`} />
+                  )}
+                </span>
+                {item.error && (
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => setPending((p) => p.filter((x) => x.key !== item.key))}
+                  >
+                    Dismiss
+                  </button>
+                )}
+              </li>
+            ))}
 
-        {list?.files.map((file) => (
-          <li key={file.id} className="file-row">
-            {file.kind === "music" ? (
-              <span className="order-buttons" />
-            ) : (
-              <span className="order-buttons">
+            {clips.map((file) => (
+              <FileRow key={file.id} file={file}>
                 <button
                   type="button"
                   className="icon-button"
                   aria-label={`Move ${file.name} up`}
+                  title="Move up"
                   disabled={videoBusy || file.id === clips[0]?.id}
                   onClick={() => move(file, -1)}
                 >
@@ -223,48 +300,33 @@ export default function UploadPanel() {
                   type="button"
                   className="icon-button"
                   aria-label={`Move ${file.name} down`}
+                  title="Move down"
                   disabled={videoBusy || file.id === clips[clips.length - 1]?.id}
                   onClick={() => move(file, 1)}
                 >
                   ▼
                 </button>
-              </span>
-            )}
-            {file.has_thumbnail ? (
-              // eslint-disable-next-line @next/next/no-img-element -- static export: plain img
-              <img className="thumb" src={thumbnailUrl(file.id)} alt="" />
-            ) : (
-              <span className="thumb icon" aria-hidden="true">
-                {file.kind === "music" ? "♪" : "▶"}
-              </span>
-            )}
-            <span className="file-info">
-              <span className="file-name">{file.name}</span>
-              <span className="small muted">
-                {file.kind === "picture" ? "Picture · " : ""}
-                {formatDuration(file.seconds)} · {formatSize(file.size)}
-              </span>
-            </span>
-            <button
-              type="button"
-              className="link-button"
-              aria-label={`Delete ${file.name}`}
-              disabled={videoBusy}
-              onClick={() => remove(file)}
-            >
-              Delete
-            </button>
-          </li>
-        ))}
-      </ul>
+                <DeleteButton file={file} disabled={videoBusy} onDelete={remove} />
+              </FileRow>
+            ))}
+          </ul>
+        )}
 
-      {list && list.files.length === 0 && pending.length === 0 && (
-        <p className="muted small">No files yet.</p>
-      )}
+        {!empty && songs.length > 0 && (
+          <>
+            <h3 className="list-label">Music</h3>
+            <ul className="file-list">
+              {songs.map((file) => (
+                <FileRow key={file.id} file={file}>
+                  <DeleteButton file={file} disabled={videoBusy} onDelete={remove} />
+                </FileRow>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
 
-      {list && (
-        <MakeVideoBar clips={clips} settings={list} onBusyChange={setVideoBusy} />
-      )}
+      {list && <MakeVideoBar clips={clips} settings={list} onBusyChange={setVideoBusy} />}
     </section>
   );
 }
