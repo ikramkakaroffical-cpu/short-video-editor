@@ -7,6 +7,9 @@ data/
 # Files made while the app runs locally (process id, logs)
 .run/
 
+# Notes kept between rounds of an autonomous (Ralph) loop
+.ralph/
+
 # Python
 backend/.venv/
 __pycache__/

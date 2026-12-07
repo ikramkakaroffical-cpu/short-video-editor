@@ -309,7 +309,7 @@ progress {
   border-bottom-left-radius: 4px;
 }
 
-/* A note on what couldn't be done, and "Thinking…": quieter than a reply. */
+/* A note on what couldn't be done, and the waiting lines: quieter than a reply. */
 .message.note,
 .message.thinking {
   color: var(--gray);

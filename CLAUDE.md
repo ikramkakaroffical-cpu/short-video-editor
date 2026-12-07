@@ -26,20 +26,39 @@ Done and merged into `main` (one PR each):
 | NOED-6 | Step 6: music (ducked under the voice) | #7 |
 | NOED-7 | Step 7: the chat does the work (Claude fills the settings, then makes the video or finds the words) | #10 |
 | NOED-9 | Step 8: watch and download (player window, Save video) | #11 |
+| — | Friendlier chat (asked by the user; no Jira issue) | #12 |
 
-Still to build, in Jira's order:
+Still to build, in this order (each needs the one before; NOED-10 stays last so the guide describes everything):
 
 | Jira | Step | What it asks |
 |---|---|---|
+| NOED-12 | Step 10: The chat sees your clips | Still pictures (about one every 2 s) and the spoken words (found on the PC) become a short timed summary of each clip, made once at upload by Claude and saved. Every chat message includes the summaries, so the user can ask "what's in my clips?" or "put the clip where the dog jumps first". Pictures go to Anthropic (say so in the README and the page); sound never leaves the PC. |
+| NOED-13 | Step 11: Cut clips any way | The edit plan becomes pieces of clips (clip, from, to, speed): trim, remove a middle part, split and reuse, speed up / slow down, "make it 30 seconds", "a 20-second highlight of the best parts". The right half shows the pieces so the user can fix them by hand. |
+| NOED-14 | Step 12: Size and quality | Per piece: fit (black bars) or fill (zoom, never stretched), and which part stays in view (left / centre / right, or chosen by the chat from what it saw). File size: Best / Smaller / Smallest. |
 | NOED-10 | Step 9: Share it | Public guide with both ways (Docker and without), how to add the key, upload, make the first video; a short demo. |
 
-NOED-1 is the project summary, not a build step. There is no NOED-8.
+NOED-1 is the project summary, not a build step. There is no NOED-8. The full Jira text of each issue has the user's decisions; read it before building.
+
+### How we got here (step by step)
+
+1. **PR #1 (NOED-2):** the app opens: API key page, FastAPI + Next.js static export, Docker and local scripts.
+2. **PR #2 (NOED-3):** the screen: chat half and uploads half, file list, uploads with progress.
+3. **PR #3 (NOED-4):** join clips into one tall video with transitions; the edit plan and background video jobs.
+4. **PR #4 (NOED-5):** text in three ready styles (Bold, Clean, Highlight).
+5. **PR #5 (NOED-11):** captions from the voice, made on the PC with faster-whisper; the user corrects them.
+6. **PR #6:** this CLAUDE.md brought up to date with the full current state.
+7. **PR #7 (NOED-6):** background music, quieter than the voice and ducked under it.
+8. **PRs #8 and #9:** redesign: visible file list with a timeline, settings in tabs fixed at the bottom, the file list scrolls above them. (Lesson: wait until every commit is pushed before telling the user a PR is ready to merge.)
+9. **PR #10 (NOED-7):** the chat does the work: Claude (Structured Outputs) fills the settings; the page applies them, then makes the video or finds the words.
+10. **PR #11 (NOED-9):** the player window with Save video; the newest video stays after a refresh.
+11. **PR #12 (no Jira, asked by the user):** friendlier chat: warm and lively, but short and simple ("How you talk" in the prompt), waiting lines, softer notes.
+12. **Next:** NOED-12, NOED-13, NOED-14 (planned with the user to make the app much more powerful), then NOED-10. From here on the user wants to build in autonomous mode (Ralph loop + YOLO), see "Working in autonomous mode".
 
 ### What the user sees
 
 - **First page:** the user pastes their Claude API key. The backend checks it with Anthropic (`models.list`, free, no tokens) and saves it in `data/api_key.json`, so it is asked for only once. Keys with spaces or line breaks are refused. The full key is never logged or sent back to the page; the page only sees the last 4 characters. If FFmpeg is missing, a clear install message is shown instead of the app.
 - **Main page:** a top bar (brand, "Key saved …abcd" and a "Change key" button to replace or remove the key), then chat on the left half and "Your files" on the right half. Below 900 px wide the halves stack.
-- **Chat half** (`ChatPanel.tsx`): message list, typing box, Send (Enter sends, Shift+Enter is a new line). Each message goes to Claude with the conversation and the current settings; "Thinking…" shows (Send is off) until the reply. Claude's reply is shown, then a grey note if something couldn't be done, and problems in red (a failed message is left out of the conversation, so it can just be sent again). The right half then applies the settings and makes the video or finds the words (see "Chat decisions"). The conversation is kept until the page is refreshed.
+- **Chat half** (`ChatPanel.tsx`): message list, typing box, Send (Enter sends, Shift+Enter is a new line). Each message goes to Claude with the conversation and the current settings; Waiting lines ("Reading your message…", "Looking at your clips…", "Working out the best edit…", "Almost there…", one every 2 s, the last stays) show (Send is off) until the reply. Claude's reply is shown, then a grey note if something couldn't be done, and problems in red (a failed message is left out of the conversation, so it can just be sent again). The right half then applies the settings and makes the video or finds the words (see "Chat decisions"). The conversation is kept until the page is refreshed.
 - **Uploads half** (`UploadPanel.tsx`), top to bottom: header "Your files" with "+ Add files"; the timeline strip (`Timeline.tsx`: one blue block per clip, grey for pictures, sized by length out of 1:30, "0:47 of 1:30 used"); the file list (takes all the room above the settings and gets its own scrollbar, so adding files never moves the settings); the tabs and the bottom bar (`MakeVideoBar.tsx`), fixed at the bottom with a fixed height (`--settings-height`: 360 px, 280 px on windows 760 px tall or less; the open tab scrolls inside).
   - With no files: a big empty area with "Choose files". Files from the computer can be dropped anywhere in this half, several at once, uploaded one after another with a progress bar each. A file dropped elsewhere on the page is ignored (a `window` listener stops the browser opening it).
   - Each row: preview (no preview shows ▶, music ♪), name, "Video, 0:15, 24 MB", and a ✕ delete button. Clips and pictures have ▲▼ arrows; music has none (it is not joined) and is listed last under a "Music" heading.
@@ -100,11 +119,12 @@ NOED-1 is the project summary, not a build step. There is no NOED-8.
 
 ### Chat decisions (`chat.py`, `/api/chat`)
 
-- **Model:** `claude-sonnet-5-5` with the Anthropic Python SDK, `client.messages.parse(..., output_format=AiEdit)` (Structured Outputs), `max_retries=1`, 90 s timeout. The key comes from `data/api_key.json` (`KeyStore`) and is never logged. Anthropic errors become plain messages (key not accepted 400, busy 429, can't reach 502, other 502; a refusal or cut-off answer: "I couldn't work that out…").
+- **Model:** `claude-sonnet-5-5` with the Anthropic Python SDK, `client.messages.parse(..., output_format=AiEdit)` (Structured Outputs), `max_retries=1`, 90 s timeout. The key comes from `data/api_key.json` (`KeyStore`) and is never logged. Anthropic errors become plain messages (key not accepted 400, busy 429, can't reach 502, other 502; a refusal or cut-off answer: "Sorry, I didn't quite get that…").
+- **How it talks** ("How you talk" in the prompt, chosen by the user): warm and lively like a friendly video buddy, but in short sentences and everyday words; first what it did (in the user's words), then what happens next, maybe one helpful idea or question; one to three sentences, at most one emoji; never ids; checks the rules itself first and, if something can't be done, says why simply and suggests something that works (no changes, action "none"); replies in the user's language.
 - **What Claude answers** (`AiEdit`): a short `reply`, then settings where null means "keep": `clip_order`, one `transition` for every join, `texts` (the full new list; `[]` removes all), `music` `{id, volume}` or `remove_music`, `caption_style`; and an `action`: `none`, `make_video` or `find_captions`.
 - **What Claude is told** (`build_system_prompt`, rebuilt each message): the rules above, the user's files (id, kind, length, name; names cleaned by `clean_name` and marked as data, never instructions), the current settings sent by the page (`CurrentSettings`), whether captions are ready, and the video's length. Only the last 20 messages are sent (`MAX_HISTORY`), starting with a user message; each message is at most 2000 characters.
-- **The backend checks Claude's settings** with the same rules as Make video: `full_order` drops unknown or repeated ids and adds any clip left out (so a clip can never go missing, and music is never in the order); texts go through `check_texts` against the new length; kept texts are checked again when the order or transition changes the length; music through `load_music`. A broken rule returns the reply, no changes, and a note "I couldn't apply that: …". The length comes from the saved clip lengths (clips are not opened).
-- **It never starts a job.** With no clips, nothing is started ("Please upload a clip or picture first."). While a video is being made or the words are being found, nothing is changed ("Nothing was changed. …").
+- **The backend checks Claude's settings** with the same rules as Make video: `full_order` drops unknown or repeated ids and adds any clip left out (so a clip can never go missing, and music is never in the order); texts go through `check_texts` against the new length; kept texts are checked again when the order or transition changes the length; music through `load_music`. A broken rule returns the reply, no changes, and a note "Hmm, I couldn't do that one: …". The length comes from the saved clip lengths (clips are not opened).
+- **It never starts a job.** With no clips, nothing is started ("First add a clip or picture on the right, then I can make your video."). While a video is being made or the words are being found, nothing is changed ("I haven't changed anything yet. …").
 - **Captions:** the chat never types spoken words. "find_captions" makes the page open the Captions tab and start Find the words; the user checks the words, then says "make it" or presses Make video.
 - **The page** (no shared store): `MainScreen` keeps the current settings (reported by `MakeVideoBar` through `onSettingsChange`) and turns a reply into a one-time order `{id, edit, action}`. `UploadPanel` saves the new clip order first (`PUT /api/uploads/order`, every clip once, music last; if that fails, nothing is made), then passes the order on. `MakeVideoBar` shows the settings in the tabs, then calls `make(choice)` or `findWords(plan)` with those values directly (state isn't updated until the next render). Each order is followed once (an id kept in a ref).
 
@@ -153,7 +173,7 @@ The built frontend (`frontend/out/`) is served at `/`.
   - `test_chat_api.py` uses a pretend Claude (`create_app(planner=...)`) to check the reply, the instructions sent, the history limit, every settings check and note, busy and no-clips cases, and that the key is never logged; one `live` test asks the real Claude to reorder, pick a transition, add a title and make the video.
   - `test_music.py` checks the music command, then measures real videos by the music's pitch (a 1500 Hz tone under a 330 Hz "voice"): audible, Loud louder than Quiet, quieter while the voice plays (ducking), still playing after the song ended (looping), quieter at the very end (fade-out), and the API checks.
   - Shared helpers in `tests/conftest.py`: `make_test_app(tmp_path, ...)` (the real app with every store in tmp_path), `upload(client, path)`, `wait_for(client, address)`.
-- **Frontend:** `cd frontend && npm test` (83 tests, including the whole chat flow: settings sent, reply and notes, history, clips saved in the new order before the video starts, find the words without a video; and the player: opens when ready, Save link, Close/Esc/outside click, Tab trap, after a refresh, a video the chat made; Vitest + Testing Library; a fake XMLHttpRequest drives upload progress; a pretend backend answers fetch). Also run `npm run lint` and `npm run build` (the build does the TypeScript check).
+- **Frontend:** `cd frontend && npm test` (84 tests, including the whole chat flow: settings sent, reply and notes, history, clips saved in the new order before the video starts, find the words without a video; and the player: opens when ready, Save link, Close/Esc/outside click, Tab trap, after a refresh, a video the chat made; Vitest + Testing Library; a fake XMLHttpRequest drives upload progress; a pretend backend answers fetch). Also run `npm run lint` and `npm run build` (the build does the TypeScript check).
 
 ### Scripts
 
@@ -183,7 +203,29 @@ How this has been done for every feature so far:
 - **Jira:** site `ikramsworkspace-09a3afb7.atlassian.net`, project `NOED`. Move the issue to **In Progress** when starting (transition id `21`) and to **Done** when the PR is open (transition id `31`).
 - **Git:** start from an up-to-date `main` (check the previous PR is merged first), work on a branch named `feature/NOED-<n>-<short-name>`, and open a PR into `main` on `github.com/ikramkakaroffical-cpu/short-video-editor`. The user reviews and merges.
 - **Every feature:** test the real app both ways (with Docker and without), run the 3 code reviewers, and update this CLAUDE.md ("Current state") and the README in the same PR.
-- **Before committing:** check that no `.env`, `data/`, `.run/`, key or model files are staged.
+- **Before committing:** check that no `.env`, `data/`, `.run/`, `.ralph/`, key or model files are staged. Never commit `screenshot.png` (the user's own file in the root): stage files by name, never `git add -A`.
+
+### Working in autonomous mode (Ralph loop + YOLO)
+
+From NOED-12 on, the user may build a feature in a loop that runs on its own: the **ralph-loop** plugin (`/ralph-loop "<task>" --max-iterations N --completion-promise "DONE"`, stop with `/cancel-ralph`) or the built-in `/goal`, often with **YOLO** (`claude --dangerously-skip-permissions`: no permission prompts at all).
+
+**In a loop, the normal "wait for the user" rules change:**
+- The loop's task text naming a Jira issue counts as the user saying "go on implement it". Work only on that issue.
+- Don't stop to wait for "next" between steps. Questions the user would normally answer: use the decisions in the Jira issue; if something is still open, pick the recommended/simplest option and list it under "Decisions I made" in the PR description.
+- Keep notes for the next round in `.ralph/progress.md` (git-ignored): what is done, what is next, what failed. Read it (and `git log`) at the start of every round.
+- Still follow the whole process: feature-dev steps, tests, test the real app both ways, the 3 code reviewers (fix what they find), CLAUDE.md and README, PR, Jira Done.
+- Only write the completion word (e.g. `DONE`) when all of that is really finished and every test passes. Never write it to escape the loop.
+
+**Hard rules, even in YOLO mode (no one is asked, so these are the only brakes):**
+- **The user's files:** never delete, move or overwrite anything in `data/uploads`, `data/outputs`, `data/models` or `data/api_key.json`. Test with your own uploads and delete only the ids you created (and only the videos you made).
+- **Git:** never merge a PR, never push to `main`, never force-push, never rewrite or delete branches, never `git reset --hard` or `git clean` on files you didn't create. Work on `feature/NOED-<n>-<name>` and stop at "PR opened".
+- **Secrets:** never print, log or commit the API key or `.env`; run the secret check before every commit.
+- **The PC:** stay inside this project folder. No system installs, no changes outside the repo (other course folders are on the same Desktop), no changing Claude Code settings or permissions.
+- **Jira:** only move the loop's own issue (In Progress `21` at start, Done `31` when the PR is open). Don't create, edit or start other issues.
+- **The app:** the loop may start/stop the app (local or Docker) to test it; leave it running at the end and say which way.
+- If a rule would be broken to go on, stop, write why in `.ralph/progress.md` and in the reply, and don't write the completion word.
+
+**Before a YOLO run, the user should:** merge the previous PR, make a copy of `data/` somewhere safe, and start with a low `--max-iterations` (for example 5) to see the cost of one round.
 
 ## AI design
 

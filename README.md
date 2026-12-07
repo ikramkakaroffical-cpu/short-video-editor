@@ -139,7 +139,7 @@ Type what you want in normal words in the **Chat** on the left, then press **Sen
 
 What happens:
 
-1. The chat shows **Thinking…**, then Claude's reply.
+1. The chat shows short waiting lines (like "Reading your message…"), then Claude's reply: friendly, short and in simple words. It says what it did and what happens next.
 2. The right half changes to match: the clips move into the new order, and the **Text**, **Music**, **Transition** and **Captions** tabs are filled in. You can see everything it chose and change it yourself.
 3. Then it makes the video, just as if you had clicked **Make video**.
 
@@ -229,8 +229,8 @@ Every finished video is also kept in `data/outputs/`, named by date and time, fo
 - **"Your Claude API key was not accepted"** (in the chat): the key was deleted or ran out of credit. Click **Change key** at the top and add a working one.
 - **"Claude is busy right now"**: wait a minute and send the message again.
 - **"Could not reach Claude"**: check your internet connection. The chat needs internet; the rest of the app doesn't.
-- **"I couldn't work that out"**: say it another way, more simply.
-- **"I couldn't apply that: …"**: Claude chose something the app doesn't allow (the reason follows). Nothing was changed; ask again in a different way, or change it by hand.
+- **"Sorry, I didn't quite get that"**: say it another way, more simply.
+- **"Hmm, I couldn't do that one: …"**: Claude chose something the app doesn't allow (the reason follows). Nothing was changed; ask again in a different way, or change it by hand.
 
 ## Credits
 

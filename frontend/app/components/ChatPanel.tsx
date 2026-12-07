@@ -11,7 +11,16 @@ import { sendChat, type ChatReply, type ChatSettings, type ChatTurn } from "@/li
 type Message = { from: "you" | "app"; text: string; kind?: "note" | "error" };
 
 const WELCOME =
-  "Hi! Upload your clips, pictures and music in Your files. Then tell me how you want your video to look.";
+  "Hey there! 👋 I'm your video buddy. Drop your clips, pictures and music on the right, then tell me how you want your video to look. I'll do the editing.";
+
+// Shown one after another while Claude works on the answer.
+const WAITING = [
+  "Reading your message…",
+  "Looking at your clips…",
+  "Working out the best edit…",
+  "Almost there…",
+];
+const WAITING_STEP_MS = 2000;
 
 type Props = {
   current: ChatSettings; // what the settings are now
@@ -23,6 +32,7 @@ export default function ChatPanel({ current, onReply }: Props) {
   const [history, setHistory] = useState<ChatTurn[]>([]); // what Claude has seen
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [waitStep, setWaitStep] = useState(0);
   const listRef = useRef<HTMLOListElement>(null);
 
   // Keep the newest message in view.
@@ -31,12 +41,23 @@ export default function ChatPanel({ current, onReply }: Props) {
     if (list) list.scrollTop = list.scrollHeight;
   }, [messages, sending]);
 
+  // While waiting, move on to the next waiting line every 2 seconds (the last one stays).
+  useEffect(() => {
+    if (!sending) return;
+    const timer = setInterval(
+      () => setWaitStep((step) => Math.min(step + 1, WAITING.length - 1)),
+      WAITING_STEP_MS
+    );
+    return () => clearInterval(timer);
+  }, [sending]);
+
   async function send(event?: FormEvent) {
     event?.preventDefault();
     const text = draft.trim();
     if (!text || sending) return;
     setMessages((m) => [...m, { from: "you", text }]);
     setDraft("");
+    setWaitStep(0);
     setSending(true);
     const turns: ChatTurn[] = [...history, { role: "user", content: text }];
     try {
@@ -79,7 +100,7 @@ export default function ChatPanel({ current, onReply }: Props) {
             {message.text}
           </li>
         ))}
-        {sending && <li className="message from-app thinking">Thinking…</li>}
+        {sending && <li className="message from-app thinking">{WAITING[waitStep]}</li>}
       </ol>
       <form className="chat-form" onSubmit={send}>
         <label htmlFor="chat-input" className="visually-hidden">
