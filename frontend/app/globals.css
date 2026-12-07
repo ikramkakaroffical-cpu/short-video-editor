@@ -29,6 +29,7 @@
 
   --font: var(--font-ui), system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --text-small: 0.8125rem; /* hints, file details, the timeline caption */
+  --settings-height: 360px; /* the tabs + bottom bar, fixed at the bottom of the files half */
 }
 
 * {
@@ -357,9 +358,11 @@ progress {
   font-variant-numeric: tabular-nums;
 }
 
+/* The file list takes all the room above the settings and scrolls on its own,
+   so adding files never moves the settings. */
 .files {
   flex: 1 1 0;
-  min-height: 150px;
+  min-height: 96px;
   overflow-y: auto;
   margin: 0 var(--s3);
   border: 1px solid transparent;
@@ -494,9 +497,11 @@ progress {
 
 /* ---------- Video settings: tabs and the Make video bar ---------- */
 
+/* Fixed height, pinned to the bottom of the files half: it stays in the same
+   place however many files there are, and its open tab scrolls inside. */
 .make-video {
-  flex: 0 1 auto;
-  max-height: 58%;
+  flex: none;
+  height: var(--settings-height);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -554,8 +559,8 @@ progress {
 }
 
 .tab-panel {
-  flex: 1 1 auto;
-  min-height: 140px; /* never squeezed so small that the settings can't be used */
+  flex: 1 1 0;
+  min-height: 0;
   overflow-y: auto;
   padding: var(--s4) var(--s5);
 }
@@ -672,26 +677,12 @@ progress {
   gap: var(--s1);
 }
 
-/* ---------- Short windows: the files half scrolls as a whole ---------- */
-/* Otherwise the file list, settings and bottom bar would all be squeezed. */
+/* ---------- Short windows: a slightly shorter settings area ---------- */
+/* Still fixed at the bottom, leaving room above for the file list. */
 
 @media (min-width: 901px) and (max-height: 760px) {
-  .panel.uploads {
-    overflow-y: auto;
-  }
-
-  .files {
-    flex: none;
-    max-height: 38dvh;
-  }
-
-  .make-video {
-    flex: none;
-    max-height: none;
-  }
-
-  .tab-panel {
-    overflow: visible;
+  :root {
+    --settings-height: 280px;
   }
 }
 
@@ -725,7 +716,7 @@ progress {
   }
 
   .make-video {
-    max-height: none;
+    height: auto;
   }
 
   .top-bar {
