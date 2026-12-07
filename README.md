@@ -4,7 +4,7 @@ Edit TikToks, Reels and YouTube Shorts by chatting with AI. Upload your clips an
 
 It runs on your own PC. You use your own Claude API key, which is saved only on your PC.
 
-> **Status:** adding your Claude API key, uploading your files, joining them into one tall video with transitions, adding text in three ready styles, captions made from the voice, and background music are built. The chat box is there, but AI editing is coming next.
+> **Status:** adding your Claude API key, uploading your files, joining them into one tall video with transitions, adding text in three ready styles, captions made from the voice, background music, and editing by chatting with Claude are built. A player and download button for the finished video come next.
 
 You can run the app in **two ways**. Pick one.
 
@@ -127,9 +127,34 @@ What you can upload:
 
 Uploaded files are kept in `data/uploads/` and stay there when you stop and restart the app.
 
+## Using the chat
+
+Type what you want in normal words in the **Chat** on the left, then press **Send** (or Enter; Shift+Enter starts a new line). For example:
+
+- "Put the sunset picture first, use a dissolve, add the title 'Summer trip' at the top, and make the video."
+- "Add quiet music and make it."
+- "Remove all the text."
+- "Add captions in the bold style."
+- "What can you do?"
+
+What happens:
+
+1. The chat shows **Thinking…**, then Claude's reply.
+2. The right half changes to match: the clips move into the new order, and the **Text**, **Music**, **Transition** and **Captions** tabs are filled in. You can see everything it chose and change it yourself.
+3. Then it makes the video, just as if you had clicked **Make video**.
+
+Good to know:
+
+- **Captions:** asking for captions opens the Captions tab and starts **Find the words**. No video is made yet, so you can check and fix the words first. Then say "make it" or click **Make video**.
+- **Every clip is used.** The chat can change the order, but never leaves a clip out. It uses one transition for all the joins.
+- **Follow-ups work.** The chat knows what is set right now and remembers the conversation, so "make the title shorter" or "use a fade instead" work. Refreshing the page starts a new conversation.
+- If something can't be done (for example a text that is too long), the reply says so in grey underneath, and nothing is changed.
+- The chat uses your Claude API key. Each message is a small request to Anthropic, which uses a little of your Claude credit. Your names for files are sent as part of it; your videos and sound are not.
+- While a video is being made or the words are being found, the chat changes nothing; wait until it is finished.
+
 ## Making a video
 
-The settings for your video are in four tabs below the file list: **Text**, **Captions**, **Music** and **Transition**. A small hint on each tab shows what is set there (for example "2" texts, or "Fade"). The bar at the very bottom shows how long your video will be, next to **Make video**.
+You can also do everything by hand. The settings for your video are in four tabs below the file list: **Text**, **Captions**, **Music** and **Transition**. A small hint on each tab shows what is set there (for example "2" texts, or "Fade"). The bar at the very bottom shows how long your video will be, next to **Make video**.
 
 1. **Put your clips in order.** Use the ▲ and ▼ arrows next to each clip or picture. The video follows the list from top to bottom. The order is remembered. Music has no arrows: it isn't joined, it plays underneath.
 2. **Pick how one clip changes into the next**, in the **Transition** tab ("Between clips" menu):
@@ -197,6 +222,11 @@ Finished videos are saved in `data/outputs/`, named by date and time, for exampl
 - **"Finding the words didn't work"**: try again. If it keeps happening, a clip may be damaged.
 - **"The app is still finding the words"**: wait for it to finish before deleting files.
 - **"The music file was not found"**: the song was deleted. Pick the music again in the Music menu (or upload it again).
+- **"Your Claude API key was not accepted"** (in the chat): the key was deleted or ran out of credit. Click **Change key** at the top and add a working one.
+- **"Claude is busy right now"**: wait a minute and send the message again.
+- **"Could not reach Claude"**: check your internet connection. The chat needs internet; the rest of the app doesn't.
+- **"I couldn't work that out"**: say it another way, more simply.
+- **"I couldn't apply that: …"**: Claude chose something the app doesn't allow (the reason follows). Nothing was changed; ask again in a different way, or change it by hand.
 
 ## Credits
 

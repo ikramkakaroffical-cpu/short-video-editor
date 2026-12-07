@@ -24,12 +24,12 @@ Done and merged into `main` (one PR each):
 | NOED-5 | Step 4: text (three ready styles) | #4 |
 | NOED-11 | Step 5: captions from the voice | #5 |
 | NOED-6 | Step 6: music (ducked under the voice) | #7 |
+| NOED-7 | Step 7: the chat does the work (Claude fills the settings, then makes the video or finds the words) | #10 |
 
 Still to build, in Jira's order:
 
 | Jira | Step | What it asks |
 |---|---|---|
-| NOED-7 | Step 7: Chat does the work | The user types what they want; the chat fills the edit plan (clips order, transitions, text, captions, music) and runs it. Also "add captions" in the chat starts the captions step. |
 | NOED-9 | Step 8: Watch and download | A player for the finished video and a save button (replaces today's "Open video" link). |
 | NOED-10 | Step 9: Share it | Public guide with both ways (Docker and without), how to add the key, upload, make the first video; a short demo. |
 
@@ -39,7 +39,7 @@ NOED-1 is the project summary, not a build step. There is no NOED-8.
 
 - **First page:** the user pastes their Claude API key. The backend checks it with Anthropic (`models.list`, free, no tokens) and saves it in `data/api_key.json`, so it is asked for only once. Keys with spaces or line breaks are refused. The full key is never logged or sent back to the page; the page only sees the last 4 characters. If FFmpeg is missing, a clear install message is shown instead of the app.
 - **Main page:** a top bar (brand, "Key saved …abcd" and a "Change key" button to replace or remove the key), then chat on the left half and "Your files" on the right half. Below 900 px wide the halves stack.
-- **Chat half** (`ChatPanel.tsx`): message list, typing box, Send (Enter sends, Shift+Enter is a new line). NOT connected to the AI yet: every message gets a fixed reply saying AI editing comes later. NOED-7 connects it.
+- **Chat half** (`ChatPanel.tsx`): message list, typing box, Send (Enter sends, Shift+Enter is a new line). Each message goes to Claude with the conversation and the current settings; "Thinking…" shows (Send is off) until the reply. Claude's reply is shown, then a grey note if something couldn't be done, and problems in red (a failed message is left out of the conversation, so it can just be sent again). The right half then applies the settings and makes the video or finds the words (see "Chat decisions"). The conversation is kept until the page is refreshed.
 - **Uploads half** (`UploadPanel.tsx`), top to bottom: header "Your files" with "+ Add files"; the timeline strip (`Timeline.tsx`: one blue block per clip, grey for pictures, sized by length out of 1:30, "0:47 of 1:30 used"); the file list (takes all the room above the settings and gets its own scrollbar, so adding files never moves the settings); the tabs and the bottom bar (`MakeVideoBar.tsx`), fixed at the bottom with a fixed height (`--settings-height`: 360 px, 280 px on windows 760 px tall or less; the open tab scrolls inside).
   - With no files: a big empty area with "Choose files". Files from the computer can be dropped anywhere in this half, several at once, uploaded one after another with a progress bar each. A file dropped elsewhere on the page is ignored (a `window` listener stops the browser opening it).
   - Each row: preview (no preview shows ▶, music ♪), name, "Video, 0:15, 24 MB", and a ✕ delete button. Clips and pictures have ▲▼ arrows; music has none (it is not joined) and is listed last under a "Music" heading.
@@ -51,11 +51,11 @@ NOED-1 is the project summary, not a build step. There is no NOED-8.
   - **Transition**: the "Between clips" menu (default Fade), "Each transition takes half a second."
 - **Bottom bar** (always visible): "Video length" (clips minus the transition overlaps, `videoSeconds()` in `format.ts` with `transition_seconds` from the backend, rounded down like video players; "–" when empty) and **Make video**. Shows "Making your video… 42%", then "Your video is ready" with an "Open video" link (new tab); the proper player and save button are NOED-9. Errors show here too, and so do caption messages while another tab is open (no speech, failed, or "Captions will be left out because your clips changed…").
   - While a video is being made or the words are being found: Make video, Delete and the arrows are off. After a page refresh, only work still in progress is picked up again.
-  - Text rows, caption rows and the music choice live in the page only (not saved after a refresh). NOED-7's chat will fill the same items.
+  - Text rows, caption rows and the music choice live in the page only (not saved after a refresh). The chat fills the same items, so the user can see and change what it chose.
 
 ### How the video is made (backend)
 
-- **Edit plan** (`EditPlan` in `main.py`) — the single input for making a video. NOED-7's chat must produce exactly this, and the backend checks it before running anything:
+- **Edit plan** (`EditPlan` in `main.py`) — the single input for making a video, from Make video and from the chat alike. The backend checks it before running anything:
   - `clips`: clip and picture ids in order (no music)
   - `transitions`: one per join, each one of `none`, `fade`, `dissolve`, `slideleft`, `wipeleft` (`check_plan`)
   - `texts`: `[{text, style, start, end}]` (`check_texts`)
@@ -95,6 +95,16 @@ NOED-1 is the project summary, not a build step. There is no NOED-8.
 - The ducked music is mixed under the clips' sound with `amix=normalize=0`, so the clips' sound stays at full volume. Checked: even a full-scale voice plus Loud music peaks at about −2.5 dB (no clipping), because the music ducks when the voice is loudest. MP3s with cover art work (only the sound is used).
 - Captions still listen to the clips' sound only (`render_audio` has no music), so music never confuses the speech model.
 
+### Chat decisions (`chat.py`, `/api/chat`)
+
+- **Model:** `claude-sonnet-5-5` with the Anthropic Python SDK, `client.messages.parse(..., output_format=AiEdit)` (Structured Outputs), `max_retries=1`, 90 s timeout. The key comes from `data/api_key.json` (`KeyStore`) and is never logged. Anthropic errors become plain messages (key not accepted 400, busy 429, can't reach 502, other 502; a refusal or cut-off answer: "I couldn't work that out…").
+- **What Claude answers** (`AiEdit`): a short `reply`, then settings where null means "keep": `clip_order`, one `transition` for every join, `texts` (the full new list; `[]` removes all), `music` `{id, volume}` or `remove_music`, `caption_style`; and an `action`: `none`, `make_video` or `find_captions`.
+- **What Claude is told** (`build_system_prompt`, rebuilt each message): the rules above, the user's files (id, kind, length, name; names cleaned by `clean_name` and marked as data, never instructions), the current settings sent by the page (`CurrentSettings`), whether captions are ready, and the video's length. Only the last 20 messages are sent (`MAX_HISTORY`), starting with a user message; each message is at most 2000 characters.
+- **The backend checks Claude's settings** with the same rules as Make video: `full_order` drops unknown or repeated ids and adds any clip left out (so a clip can never go missing, and music is never in the order); texts go through `check_texts` against the new length; kept texts are checked again when the order or transition changes the length; music through `load_music`. A broken rule returns the reply, no changes, and a note "I couldn't apply that: …". The length comes from the saved clip lengths (clips are not opened).
+- **It never starts a job.** With no clips, nothing is started ("Please upload a clip or picture first."). While a video is being made or the words are being found, nothing is changed ("Nothing was changed. …").
+- **Captions:** the chat never types spoken words. "find_captions" makes the page open the Captions tab and start Find the words; the user checks the words, then says "make it" or presses Make video.
+- **The page** (no shared store): `MainScreen` keeps the current settings (reported by `MakeVideoBar` through `onSettingsChange`) and turns a reply into a one-time order `{id, edit, action}`. `UploadPanel` saves the new clip order first (`PUT /api/uploads/order`, every clip once, music last; if that fails, nothing is made), then passes the order on. `MakeVideoBar` shows the settings in the tabs, then calls `make(choice)` or `findWords(plan)` with those values directly (state isn't updated until the next render). Each order is followed once (an id kept in a ref).
+
 ### Uploads, rules and limits
 
 - **Accepted:** video MP4, MOV, WEBM, MKV; pictures JPG, JPEG, PNG, WEBP; music MP3, WAV, M4A (list in `media.py`). The page gets all limits from `GET /api/uploads` and checks early; the backend checks everything again.
@@ -118,27 +128,29 @@ NOED-1 is the project summary, not a build step. There is no NOED-8.
 | `GET /api/uploads/{id}/thumbnail` | The preview picture |
 | `POST /api/captions`, `GET /api/captions` | Find the words for `{clips, transitions}` (202, or 409 if busy); job: state, progress, message, language, captions, clips, transitions |
 | `POST /api/video`, `GET /api/video` | Make a video from the edit plan (clips, transitions, texts, captions, music) plus `local_time?` (202, 400 for a bad plan, or 409 if busy); job: state idle/running/done/failed, progress, video, message |
+| `POST /api/chat` | `{messages: [{role, content}], current: {transition, texts, music, caption_style, captions_ready}}` -> `{reply, edit, action, note}`: Claude's reply and checked settings (`edit` null if nothing changes); never starts a job. 400 no key / empty or too-long message, 429/502 Claude problems |
 | `GET /api/videos/{name}` | The finished MP4 (only names this app creates) |
 
 The built frontend (`frontend/out/`) is served at `/`.
 
 ### Files
 
-- **Backend** (`backend/app/`): `config.py` (paths and limits), `key_store.py`, `key_check.py`, `ffmpeg_check.py`, `media.py` (kinds, ffprobe lengths, sound check, thumbnails), `uploads.py` (`UploadStore`, order), `render.py` (edit plan to FFmpeg command, video and sound-only, music mix), `text.py` (styles, checks, line breaks, drawtext filters; uses Pillow), `fonts/`, `jobs.py` (`JobRunner`), `video_job.py` (`VideoMaker`), `captions.py` (speech model, listening, grouping, caption checks), `caption_job.py` (`CaptionFinder`), `main.py` (`create_app()` factory: tests pass their own stores and jobs so they never touch the real `data/`).
-- **Frontend:** one Next.js 16 page (`frontend/app/page.tsx`, static export) with components in `frontend/app/components/`. All backend calls go through `frontend/lib/api.ts` (uploads use XMLHttpRequest for progress). `frontend/lib/format.ts` formats lengths and sizes, and works out the video length (`videoSeconds`). `UploadPanel.tsx` holds `Timeline.tsx` and `MakeVideoBar.tsx`; the tabs are built from `TextItemsEditor.tsx`, `CaptionsEditor.tsx` and `MusicPicker.tsx`. Styles are all in `frontend/app/globals.css` (colour, spacing `--s1`…`--s6`, radius and `--text-small` variables at the top). The page font is Manrope, shipped in `frontend/app/fonts/` with its licence (`OFL.txt`) and loaded with `next/font/local` in `layout.tsx` (no internet needed). `frontend/AGENTS.md` (from Next.js) says to read the docs in `node_modules/next/dist/docs/` before writing Next.js code, because this version differs from older ones.
+- **Backend** (`backend/app/`): `config.py` (paths and limits), `key_store.py`, `key_check.py`, `ffmpeg_check.py`, `media.py` (kinds, ffprobe lengths, sound check, thumbnails), `uploads.py` (`UploadStore`, order), `render.py` (edit plan to FFmpeg command, video and sound-only, music mix), `text.py` (styles, checks, line breaks, drawtext filters; uses Pillow), `fonts/`, `jobs.py` (`JobRunner`), `video_job.py` (`VideoMaker`), `captions.py` (speech model, listening, grouping, caption checks), `caption_job.py` (`CaptionFinder`), `chat.py` (asks Claude, the prompt, the answer's shape), `main.py` (`create_app()` factory: tests pass their own stores and jobs so they never touch the real `data/`).
+- **Frontend:** one Next.js 16 page (`frontend/app/page.tsx`, static export) with components in `frontend/app/components/`. All backend calls go through `frontend/lib/api.ts` (uploads use XMLHttpRequest for progress). `frontend/lib/format.ts` formats lengths and sizes, and works out the video length (`videoSeconds`). `MainScreen.tsx` holds `ChatPanel.tsx` and `UploadPanel.tsx` and passes the chat's orders and the current settings between them; `UploadPanel.tsx` holds `Timeline.tsx` and `MakeVideoBar.tsx`; the tabs are built from `TextItemsEditor.tsx`, `CaptionsEditor.tsx` and `MusicPicker.tsx`. Styles are all in `frontend/app/globals.css` (colour, spacing `--s1`…`--s6`, radius and `--text-small` variables at the top). The page font is Manrope, shipped in `frontend/app/fonts/` with its licence (`OFL.txt`) and loaded with `next/font/local` in `layout.tsx` (no internet needed). `frontend/AGENTS.md` (from Next.js) says to read the docs in `node_modules/next/dist/docs/` before writing Next.js code, because this version differs from older ones.
 - **Main packages:** backend `fastapi`, `uvicorn`, `anthropic`, `python-multipart`, `pillow`, `faster-whisper`, `numpy` (Python 3.13, uv); frontend `next`, `react`, and for tests `vitest`, `@testing-library/react`, `jsdom`.
 
 ### Tests
 
-- **Backend:** `cd backend && uv run pytest` (224 tests). Add `-m "not live"` to skip the slow ones that use the internet or the real speech model.
+- **Backend:** `cd backend && uv run pytest` (250 tests). Add `-m "not live"` to skip the slow ones that use the internet or the real speech model.
   - `live` tests call the real Anthropic API (the `.env` key) and the real speech model (downloads the model the first time).
   - `tests/conftest.py` makes tiny real media with FFmpeg (clips with and without sound, wide and tall, a black picture, fakes).
   - `test_render.py` makes real 1080x1920 videos for every transition and checks size, fps, codecs and length.
   - `test_text.py` renders each text style on a black picture and checks pixel colours in the right place and time.
   - `test_captions.py` and `test_caption_api.py` cover grouping, checks, the joined sound, 400 captions in one video, and the real model on `tests/fixtures/speech.wav` — a Windows text-to-speech voice saying "Hello everyone. Welcome to my channel. Today we are going to the beach."
+  - `test_chat_api.py` uses a pretend Claude (`create_app(planner=...)`) to check the reply, the instructions sent, the history limit, every settings check and note, busy and no-clips cases, and that the key is never logged; one `live` test asks the real Claude to reorder, pick a transition, add a title and make the video.
   - `test_music.py` checks the music command, then measures real videos by the music's pitch (a 1500 Hz tone under a 330 Hz "voice"): audible, Loud louder than Quiet, quieter while the voice plays (ducking), still playing after the song ended (looping), quieter at the very end (fade-out), and the API checks.
   - Shared helpers in `tests/conftest.py`: `make_test_app(tmp_path, ...)` (the real app with every store in tmp_path), `upload(client, path)`, `wait_for(client, address)`.
-- **Frontend:** `cd frontend && npm test` (68 tests, Vitest + Testing Library; a fake XMLHttpRequest drives upload progress; a pretend backend answers fetch). Also run `npm run lint` and `npm run build` (the build does the TypeScript check).
+- **Frontend:** `cd frontend && npm test` (74 tests, including the whole chat flow: settings sent, reply and notes, history, clips saved in the new order before the video starts, find the words without a video; Vitest + Testing Library; a fake XMLHttpRequest drives upload progress; a pretend backend answers fetch). Also run `npm run lint` and `npm run build` (the build does the TypeScript check).
 
 ### Scripts
 
@@ -176,7 +188,7 @@ When writing code to make calls to LLMs, use your llm-call skill to call the `cl
 You should use Structured Outputs so that the chat reply can be turned into an edit plan: the order of clips, the transition between each pair, the text items with their style and timing, and the music track.
 The AI never runs FFmpeg itself. It only returns the edit plan. The backend checks the plan and runs it.
 
-Note: the llm-call skill's example code uses `claude-opus-5-5`; for this project use `claude-sonnet-5-5` as stated above. The edit plan the chat must fill already exists, including music (`EditPlan` in `main.py`, described under "How the video is made"). The chat should send exactly that plan to the same checks; for captions it should start "Find the words" (`POST /api/captions`) and let the user correct them first.
+Note: the llm-call skill's example code uses `claude-opus-5-5`; for this project use `claude-sonnet-5-5` as stated above. This is built (NOED-7): see "Chat decisions" under "Current state".
 
 The user enters their own Claude API key on the first screen. Save it in the data/ folder on their PC. Never commit it and never log it.
 For development there is a CLAUDE_API_KEY in the .env file in the project root.
