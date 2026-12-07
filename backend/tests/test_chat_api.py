@@ -288,18 +288,59 @@ class BusyMaker:
         pass
 
 
-@needs_ffmpeg
-def test_nothing_is_started_while_a_video_is_being_made(tmp_path, media):
+def busy_chat(tmp_path, media, answer: AiEdit):
+    """Upload a clip, then chat while a video is being made."""
     store = KeyStore(tmp_path / "api_key.json")
     store.save(KEY)
-    claude = FakeClaude(edit(transition="fade", action="make_video"))
+    claude = FakeClaude(answer)
     with make_test_app(tmp_path, key_store=store, planner=claude) as client:
         upload(client, media["video"])
     with make_test_app(tmp_path, key_store=store, planner=claude, video_maker=BusyMaker()) as client:
-        body = say(client, "make it").json()
+        return say(client, "make it").json()
+
+
+@needs_ffmpeg
+def test_nothing_changes_while_a_video_is_being_made(tmp_path, media):
+    body = busy_chat(tmp_path, media, edit(transition="dissolve", action="make_video"))
     assert body["action"] == "none"
+    assert body["edit"] is None  # the screen keeps matching the video being made
+    assert body["note"].startswith("Nothing was changed.")
     assert "still being made" in body["note"]
-    assert body["edit"]["transition"] == "fade"  # the settings still apply
+
+
+@needs_ffmpeg
+def test_a_question_while_busy_gets_a_plain_answer(tmp_path, media):
+    body = busy_chat(tmp_path, media, edit(reply="Fade is softer."))
+    assert body == {"reply": "Fade is softer.", "edit": None, "action": "none", "note": None}
+
+
+@needs_ffmpeg
+def test_texts_kept_must_still_fit_a_new_transition(tmp_path, media):
+    """Two 2 s clips: 3.5 s with a fade, 4 s with a straight cut. A text from
+    3.6 s fits only the cut, so changing to a fade is explained, not applied."""
+    store = KeyStore(tmp_path / "api_key.json")
+    store.save(KEY)
+    claude = FakeClaude(edit(transition="fade", action="make_video"))
+    current = {
+        "transition": "none",
+        "texts": [{"text": "Late", "style": "bold", "start": 3.6, "end": None}],
+    }
+    with make_test_app(tmp_path, key_store=store, planner=claude) as client:
+        upload(client, media["video"])
+        upload(client, media["video"])
+        body = say(client, "use a fade", current=current).json()
+    assert body["edit"] is None
+    assert body["action"] == "none"
+    assert body["note"].startswith("I couldn't apply that: \"Late\" starts after the video ends.")
+
+
+@needs_ffmpeg
+def test_the_chat_does_not_open_the_clips_to_work_out_the_length(tmp_path, media, monkeypatch):
+    with chat_app(tmp_path, FakeClaude(edit(transition="none"))) as client:
+        upload(client, media["video"])
+        import app.main
+        monkeypatch.setattr(app.main, "has_audio", lambda path: pytest.fail("opened a clip"))
+        assert say(client, "straight cuts please").status_code == 200
 
 
 def test_the_key_is_never_logged_or_sent_back(tmp_path, caplog):

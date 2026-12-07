@@ -405,25 +405,25 @@ def create_app(
         key = store.load()
         if key is None:
             raise HTTPException(400, "Please add your Claude API key first.")
-        if not body.messages or body.messages[-1].role != "user":
-            raise HTTPException(400, "Please type a message.")
-        if not body.messages[-1].content.strip():
+        last = body.messages[-1] if body.messages else None
+        if last is None or last.role != "user" or not last.content.strip():
             raise HTTPException(400, "Please type a message.")
         if len(body.messages[-1].content) > MAX_MESSAGE_CHARS:
             raise HTTPException(400, f"Please keep your message under {MAX_MESSAGE_CHARS} characters.")
 
         files = uploads.list()
         clip_ids = [f.id for f in files if f.kind != "music"]
-        song_ids = [f.id for f in files if f.kind == "music"]
         current = body.current
         if current.transition not in TRANSITIONS:
             current.transition = "fade"
 
         def seconds_for(order: list[str], transition: str) -> float:
-            if not order:
-                return 0.0
-            transitions = [transition] * (len(order) - 1)
-            return total_seconds(load_clips(ClipPlan(clips=order, transitions=transitions)), transitions)
+            """The video's length from the saved clip lengths (no need to open the files)."""
+            clips = []
+            for upload_id in order:
+                upload, path = find_upload(upload_id, {"video", "picture"}, CLIP_MISSING_MESSAGE)
+                clips.append(Clip(path=path, kind=upload.kind, seconds=upload.seconds, has_audio=False))
+            return total_seconds(clips, [transition] * (len(order) - 1))
 
         history = body.messages[-MAX_HISTORY:]
         while history[0].role != "user":  # Claude's conversation must start with the user
@@ -438,9 +438,16 @@ def create_app(
         note = None
         if action != "none" and not clip_ids:
             action, note = "none", "Please upload a clip or picture first."
-        elif action != "none" and (maker.is_running() or finder.is_running()):
-            action = "none"
-            note = BUSY_MESSAGE if maker.is_running() else LISTENING_MESSAGE
+
+        # While a video is being made or the words are being found, change
+        # nothing: the screen must keep matching the work in progress.
+        wants_change = action != "none" or answer != answer.model_copy(
+            update=dict(clip_order=None, transition=None, texts=None, music=None,
+                        remove_music=False, caption_style=None)
+        )
+        if wants_change and (maker.is_running() or finder.is_running()):
+            busy = BUSY_MESSAGE if maker.is_running() else LISTENING_MESSAGE
+            return ChatReply(reply=answer.reply, edit=None, action="none", note=f"Nothing was changed. {busy}")
 
         # Check the settings with the same rules as Make video.
         order = full_order(answer.clip_order, clip_ids)
@@ -455,10 +462,12 @@ def create_app(
             if answer.texts is not None:
                 items = [TextItem(**t.model_dump()) for t in answer.texts]
                 edit.texts = check_texts(items, seconds_for(order or clip_ids, transition)) if items else []
+            elif current.texts and (order or transition != current.transition):
+                # A new order or transition can change the length: the texts kept must still fit.
+                check_texts(current.texts, seconds_for(order or clip_ids, transition))
             if answer.music is not None:
-                if answer.music.id not in song_ids:
-                    raise ValueError(MUSIC_MISSING_MESSAGE)
                 edit.music = MusicPlan(id=answer.music.id, volume=answer.music.volume)
+                load_music(edit.music)
         except (ValueError, HTTPException) as error:
             detail = error.detail if isinstance(error, HTTPException) else str(error)
             return ChatReply(
