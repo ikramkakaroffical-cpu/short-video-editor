@@ -27,15 +27,15 @@ Done and merged into `main` (one PR each):
 | NOED-7 | Step 7: the chat does the work (Claude fills the settings, then makes the video or finds the words) | #10 |
 | NOED-9 | Step 8: watch and download (player window, Save video) | #11 |
 | — | Friendlier chat (asked by the user; no Jira issue) | #12 |
+| NOED-10 | Step 9: share it (short newcomer README, full guide in `docs/GUIDE.md`, MIT licence) | #13 |
 
-Still to build, in this order (each needs the one before; NOED-10 stays last so the guide describes everything):
+Still to build, in this order (each needs the one before). The user chose to do NOED-10 (the guide) before these, so each of them must also update the README and `docs/GUIDE.md`:
 
 | Jira | Step | What it asks |
 |---|---|---|
 | NOED-12 | Step 10: The chat sees your clips | Still pictures (about one every 2 s) and the spoken words (found on the PC) become a short timed summary of each clip, made once at upload by Claude and saved. Every chat message includes the summaries, so the user can ask "what's in my clips?" or "put the clip where the dog jumps first". Pictures go to Anthropic (say so in the README and the page); sound never leaves the PC. |
 | NOED-13 | Step 11: Cut clips any way | The edit plan becomes pieces of clips (clip, from, to, speed): trim, remove a middle part, split and reuse, speed up / slow down, "make it 30 seconds", "a 20-second highlight of the best parts". The right half shows the pieces so the user can fix them by hand. |
 | NOED-14 | Step 12: Size and quality | Per piece: fit (black bars) or fill (zoom, never stretched), and which part stays in view (left / centre / right, or chosen by the chat from what it saw). File size: Best / Smaller / Smallest. |
-| NOED-10 | Step 9: Share it | Public guide with both ways (Docker and without), how to add the key, upload, make the first video; a short demo. |
 
 NOED-1 is the project summary, not a build step. There is no NOED-8. The full Jira text of each issue has the user's decisions; read it before building.
 
@@ -52,7 +52,8 @@ NOED-1 is the project summary, not a build step. There is no NOED-8. The full Ji
 9. **PR #10 (NOED-7):** the chat does the work: Claude (Structured Outputs) fills the settings; the page applies them, then makes the video or finds the words.
 10. **PR #11 (NOED-9):** the player window with Save video; the newest video stays after a refresh.
 11. **PR #12 (no Jira, asked by the user):** friendlier chat: warm and lively, but short and simple ("How you talk" in the prompt), waiting lines, softer notes.
-12. **Next:** NOED-12, NOED-13, NOED-14 (planned with the user to make the app much more powerful), then NOED-10. From here on the user wants to build in autonomous mode (Ralph loop + YOLO), see "Working in autonomous mode".
+12. **PR #13 (NOED-10):** the public guide: a short README for newcomers (download the ZIP, get a key, open a terminal, Way 1 with Docker, Way 2 without, your first video, "Trouble?"), every detail moved to `docs/GUIDE.md`, an MIT `LICENSE`. Tested by downloading the branch ZIP from GitHub into a scratch folder and following the README word for word, both ways, to a saved video. No demo video: the user decided the README is enough for now.
+13. **Next:** NOED-12, NOED-13, NOED-14 (planned with the user to make the app much more powerful). From here on the user wants to build in autonomous mode (Ralph loop + YOLO), see "Working in autonomous mode".
 
 ### What the user sees
 
@@ -202,7 +203,7 @@ How this has been done for every feature so far:
 
 - **Jira:** site `ikramsworkspace-09a3afb7.atlassian.net`, project `NOED`. Move the issue to **In Progress** when starting (transition id `21`) and to **Done** when the PR is open (transition id `31`).
 - **Git:** start from an up-to-date `main` (check the previous PR is merged first), work on a branch named `feature/NOED-<n>-<short-name>`, and open a PR into `main` on `github.com/ikramkakaroffical-cpu/short-video-editor`. The user reviews and merges.
-- **Every feature:** test the real app both ways (with Docker and without), run the 3 code reviewers, and update this CLAUDE.md ("Current state") and the README in the same PR.
+- **Every feature:** test the real app both ways (with Docker and without), run the 3 code reviewers, and update this CLAUDE.md ("Current state") and the README (and `docs/GUIDE.md`) in the same PR.
 - **Before committing:** check that no `.env`, `data/`, `.run/`, `.ralph/`, key or model files are staged. Never commit `screenshot.png` (the user's own file in the root): stage files by name, never `git add -A`.
 
 ### Working in autonomous mode (Ralph loop + YOLO)
@@ -261,7 +262,7 @@ For development there is a CLAUDE_API_KEY in the .env file in the project root.
 - Without Docker: the user installs Python with uv, Node.js and FFmpeg themselves. The same backend and frontend code is used, with no Docker-only paths or settings.
 - faster-whisper is a normal backend dependency, so it is installed with the backend in both ways. Use a small speech model so it runs on an ordinary PC without a graphics card. The model is downloaded the first time captions are used, so tell the user to wait that one time.
 - On start, the backend checks that FFmpeg can be found. If it is missing, the app shows a clear message telling the user to install it, instead of failing later.
-- The README must explain both ways step by step: what to install, how to start, how to stop, and where to open the app.
+- The README must explain both ways step by step: what to install, how to start, how to stop, and where to open the app. Keep it short and for newcomers (it is what people see on GitHub); every detail (each setting, the chat, every message, developers) goes in `docs/GUIDE.md`. When a feature changes what the user sees, update both.
 - The backend should be in backend/ and be a uv project, using FastAPI.
 - The frontend should be in frontend/ and use Next.js.
 - There is no database and no sign in. This is a single user app on one PC.
