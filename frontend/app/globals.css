@@ -782,6 +782,7 @@ progress {
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--r-panel);
+  outline: none; /* it only holds the focus after a click on an empty part */
 }
 
 /* The tall Shorts shape, as big as the window allows (leaving room for the buttons). */

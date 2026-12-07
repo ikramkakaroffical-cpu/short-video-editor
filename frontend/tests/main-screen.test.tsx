@@ -1130,6 +1130,14 @@ describe("watching and saving the video", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("Esc still closes it after a click on an empty part of the window", async () => {
+    const player = await makeAndWatch();
+    await userEvent.click(player); // the padding, not a button
+    expect(player).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("keeps Tab inside the window", async () => {
     const player = await makeAndWatch();
     const video = player.querySelector("video")!;

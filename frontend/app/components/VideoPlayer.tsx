@@ -62,7 +62,16 @@ export default function VideoPlayer({ name, onClose }: Props) {
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       onKeyDown={handleKeyDown}
     >
-      <div className="player-card" role="dialog" aria-modal="true" aria-label="Your video" ref={cardRef}>
+      {/* tabIndex -1: a click on an empty part of the window keeps the focus
+          inside it, so Esc and the Tab trap keep working. */}
+      <div
+        className="player-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Your video"
+        tabIndex={-1}
+        ref={cardRef}
+      >
         {failed ? (
           <p className="error player-problem" role="alert">
             {NOT_LOADED}

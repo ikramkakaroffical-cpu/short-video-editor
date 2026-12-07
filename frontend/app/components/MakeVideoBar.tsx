@@ -110,6 +110,7 @@ export default function MakeVideoBar({
   const songId = songs.some((s) => s.id === chosenSong) ? chosenSong : "";
 
   const running = job?.state === "running";
+  const finished = job?.state === "done" ? job.video : null; // the newest video's name
   const listening = isListening(captionJob);
   const planWith = (style: string): ClipPlan => ({
     clips: clips.map((c) => c.id),
@@ -383,7 +384,7 @@ export default function MakeVideoBar({
             {captionNotice}
           </p>
         )}
-        {job?.state === "done" && job.video && (
+        {finished && (
           <p className="small">
             Your video is ready.{" "}
             <button type="button" className="link-button" onClick={() => setPlayerOpen(true)}>
@@ -391,9 +392,7 @@ export default function MakeVideoBar({
             </button>
           </p>
         )}
-        {playerOpen && job?.state === "done" && job.video && (
-          <VideoPlayer name={job.video} onClose={() => setPlayerOpen(false)} />
-        )}
+        {playerOpen && finished && <VideoPlayer name={finished} onClose={() => setPlayerOpen(false)} />}
         {(error || job?.state === "failed") && (
           <p className="error small" role="alert">
             {error ?? job?.message}

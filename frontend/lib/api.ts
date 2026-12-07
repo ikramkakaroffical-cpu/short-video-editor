@@ -229,7 +229,7 @@ export function videoUrl(name: string): string {
 
 // The same video, sent as a download, so the browser saves it under its name.
 export function videoDownloadUrl(name: string): string {
-  return `/api/videos/${name}?download=1`;
+  return `${videoUrl(name)}?download=1`;
 }
 
 export async function listUploads(): Promise<UploadList> {
