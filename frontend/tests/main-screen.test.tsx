@@ -95,6 +95,7 @@ function fakeBackend(
     maxTextItems?: number;
     chat?: (ChatReply | string)[];
     chatWaitsFor?: Promise<void>;
+    watchMessage?: string;
   } = {}
 ) {
   const files = [...initial];
@@ -118,6 +119,7 @@ function fakeBackend(
       max_text_items: options.maxTextItems ?? 10,
       music_levels: ["quiet", "medium", "loud"],
       default_music_level: "medium",
+      watch_message: options.watchMessage ?? null,
     });
   };
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -152,6 +154,11 @@ function fakeBackend(
       await options.chatWaitsFor;
       const answer = chat.shift() ?? chatReply();
       return typeof answer === "string" ? json({ detail: answer }, 400) : json(answer);
+    }
+    if (url.startsWith("/api/uploads/") && url.endsWith("/summary") && method === "POST") {
+      const file = files.find((f) => url === `/api/uploads/${f.id}/summary`)!;
+      Object.assign(file, { summary_state: "waiting", summary: null, summary_message: null });
+      return listing();
     }
     if (url.startsWith("/api/uploads/") && method === "DELETE") {
       if (options.deleteFails) {
@@ -1187,5 +1194,68 @@ describe("watching and saving the video", () => {
     await userEvent.type(screen.getByLabelText("Message"), "make it");
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByRole("dialog", { name: "Your video" }, { timeout: 3000 })).toBeInTheDocument();
+  });
+});
+
+describe("the chat sees your clips", () => {
+  const SEEN: UploadedFile = {
+    ...CLIP, summary_state: "done", summary: "A dog runs on a sunny beach and jumps into the sea.",
+  };
+  const PICTURE: UploadedFile = {
+    ...CLIP, id: "cccccccccccc", name: "cake.png", kind: "picture", seconds: 3,
+    summary_state: "waiting",
+  };
+
+  it("shows what the chat saw in each clip, and nothing for music", async () => {
+    fakeBackend([SEEN, PICTURE, { ...SONG, summary_state: null }]);
+    render(<UploadPanel />);
+    const seen = await screen.findByText(/^Seen: A dog runs/);
+    expect(seen).toHaveAttribute("title", SEEN.summary);
+    expect(screen.getByText("Waiting for the chat to look at it…")).toBeInTheDocument();
+    const songRow = screen.getByText("song.mp3").closest("li")!;
+    expect(songRow.querySelector(".file-look")).toBeNull();
+  });
+
+  it("says while it is looking, with the first-time download note", async () => {
+    fakeBackend([{ ...CLIP, summary_state: "watching" }], {
+      watchMessage: "Downloading the speech model (about 145 MB). This happens only the first time, please wait…",
+    });
+    render(<UploadPanel />);
+    expect(
+      await screen.findByText(/^The chat is looking at it… Downloading the speech model/)
+    ).toBeInTheDocument();
+  });
+
+  it("checks once a second until the clip has been looked at", async () => {
+    const { files, fetchMock } = fakeBackend([{ ...CLIP, summary_state: "watching" }]);
+    render(<UploadPanel />);
+    await screen.findByText("The chat is looking at it…");
+    Object.assign(files[0], { summary_state: "done", summary: "A beach at sunset." });
+    expect(await screen.findByText("Seen: A beach at sunset.", {}, { timeout: 3000 })).toBeInTheDocument();
+    // Once nothing is being looked at, it stops asking.
+    const asked = fetchMock.mock.calls.filter(([url]) => url === "/api/uploads").length;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/uploads").length).toBe(asked);
+  });
+
+  it("shows a failure plainly, and Try again looks at the clip again", async () => {
+    const { fetchMock } = fakeBackend([
+      { ...CLIP, summary_state: "failed", summary_message: "Could not reach Claude. Please check your internet connection." },
+    ]);
+    render(<UploadPanel />);
+    expect(await screen.findByText(/Could not reach Claude/)).toHaveClass("error");
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Waiting for the chat to look at it…")).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(([url, init]) => url === `/api/uploads/${CLIP.id}/summary` && init?.method === "POST")
+    ).toBe(true);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("says plainly on the chat what leaves the PC", () => {
+    render(<ChatPanel current={{ transition: "fade", texts: [], music: null, caption_style: "clean", captions_ready: false }} onReply={() => {}} />);
+    expect(screen.getByText(/still pictures from them to Claude \(Anthropic\)/)).toBeInTheDocument();
+    expect(screen.getByText(/The sound stays on your PC/)).toBeInTheDocument();
+    expect(screen.getByText(/ask me what's in them/)).toBeInTheDocument();
   });
 });

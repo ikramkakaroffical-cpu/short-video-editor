@@ -11,7 +11,11 @@ import { sendChat, type ChatReply, type ChatSettings, type ChatTurn } from "@/li
 type Message = { from: "you" | "app"; text: string; kind?: "note" | "error" };
 
 const WELCOME =
-  "Hey there! 👋 I'm your video buddy. Drop your clips, pictures and music on the right, then tell me how you want your video to look. I'll do the editing.";
+  "Hey there! 👋 I'm your video buddy. Drop your clips, pictures and music on the right, then tell me how you want your video to look. I'll do the editing. I look at each clip too, so you can ask me what's in them.";
+
+// Said plainly on the page: what leaves the PC when the chat looks at clips.
+export const PRIVACY_NOTE =
+  "To know what's in your clips, the app sends still pictures from them to Claude (Anthropic). The sound stays on your PC: only the words found on your PC are sent.";
 
 // Shown one after another while Claude works on the answer.
 const WAITING = [
@@ -118,6 +122,7 @@ export default function ChatPanel({ current, onReply }: Props) {
           Send
         </button>
       </form>
+      <p className="chat-privacy">{PRIVACY_NOTE}</p>
     </section>
   );
 }

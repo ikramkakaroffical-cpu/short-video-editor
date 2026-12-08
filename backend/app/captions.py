@@ -81,6 +81,9 @@ def group_words(words: list[Word]) -> list[Caption]:
 
 _model = None
 _model_lock = threading.Lock()
+# One listening at a time: finding captions and looking at a new clip can both
+# want the speech model at once.
+_listen_lock = threading.Lock()
 
 
 def model_is_downloaded() -> bool:
@@ -118,16 +121,17 @@ def _read_wav(sound: Path):
 def listen(sound: Path, on_progress: Callable[[float], None]) -> tuple[str | None, list[Word]]:
     """Turn the speech in a 16 kHz mono WAV file into words with timings.
     Returns (language code, words). Words is empty if there was no speech."""
-    model = _get_model()
-    segments, info = model.transcribe(_read_wav(sound), word_timestamps=True, vad_filter=True)
-    words = []
-    for segment in segments:  # segments are worked out one by one as we read them
-        for word in segment.words or []:
-            text = word.word.strip()
-            if text:
-                words.append(Word(text, word.start, word.end))
-        if info.duration:
-            on_progress(min(1.0, segment.end / info.duration))
+    with _listen_lock:
+        model = _get_model()
+        segments, info = model.transcribe(_read_wav(sound), word_timestamps=True, vad_filter=True)
+        words = []
+        for segment in segments:  # segments are worked out one by one as we read them
+            for word in segment.words or []:
+                text = word.word.strip()
+                if text:
+                    words.append(Word(text, word.start, word.end))
+            if info.duration:
+                on_progress(min(1.0, segment.end / info.duration))
     return (info.language if words else None), words
 
 

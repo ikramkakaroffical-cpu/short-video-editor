@@ -57,6 +57,10 @@ export async function deleteKey(): Promise<void> {
 
 export type UploadKind = "video" | "picture" | "music";
 
+// Whether the chat knows what happens in a clip or picture: waiting in line,
+// being looked at now, done, or failed. Music is never looked at (null).
+export type SummaryState = "waiting" | "watching" | "done" | "failed";
+
 export type UploadedFile = {
   id: string;
   name: string;
@@ -64,6 +68,9 @@ export type UploadedFile = {
   seconds: number;
   size: number;
   has_thumbnail: boolean;
+  summary_state?: SummaryState | null;
+  summary?: string | null; // one sentence about the clip, once done
+  summary_message?: string | null; // why looking at it failed
 };
 
 export type UploadList = {
@@ -80,7 +87,17 @@ export type UploadList = {
   max_text_items: number;
   music_levels: string[]; // how loud background music can be
   default_music_level: string;
+  watch_message?: string | null; // e.g. the speech model is downloading the first time
 };
+
+export function isBeingLookedAt(file: UploadedFile): boolean {
+  return file.summary_state === "waiting" || file.summary_state === "watching";
+}
+
+// Look at a clip or picture again (after it failed). Returns the new list.
+export async function lookAgain(id: string): Promise<UploadList> {
+  return (await request(`/api/uploads/${id}/summary`, { method: "POST" })).json();
+}
 
 export async function reorderUploads(ids: string[]): Promise<UploadList> {
   const response = await request("/api/uploads/order", {

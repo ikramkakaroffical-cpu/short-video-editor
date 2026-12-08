@@ -18,6 +18,8 @@ from app.chat import (
     ask_claude, build_system_prompt,
 )
 from app.captions import Caption, check_captions
+from app.clip_summary import describe
+from app.clip_watcher import ClipWatcher
 from app.config import (
     FRONTEND_DIR, KEY_FILE, MAX_CLIP_SECONDS, MAX_UPLOAD_BYTES, OUTPUTS_DIR, UPLOADS_DIR,
 )
@@ -69,6 +71,9 @@ class UploadList(BaseModel):
     max_text_items: int
     music_levels: list[str]  # how loud background music can be
     default_music_level: str
+    # While the app looks at a clip: a note for the user (e.g. the speech
+    # model is downloading the first time), or None.
+    watch_message: str | None = None
 
 
 class NewOrder(BaseModel):
@@ -178,9 +183,12 @@ def create_app(
     caption_finder: CaptionFinder | None = None,
     frontend_dir: Path = FRONTEND_DIR,
     planner: Planner = ask_claude,
+    clip_watcher: ClipWatcher | None = None,
 ) -> FastAPI:
     store = key_store or KeyStore(KEY_FILE)
     uploads = upload_store or UploadStore(UPLOADS_DIR)
+    # Looks at each clip once, so the chat knows what happens in it.
+    watcher = clip_watcher or ClipWatcher(uploads, store)
     maker = video_maker or VideoMaker(OUTPUTS_DIR)
     finder = caption_finder or CaptionFinder()
     # Only one upload is checked and saved at a time, so two at once can't
@@ -196,6 +204,7 @@ def create_app(
             logger.warning(FFMPEG_MISSING_MESSAGE)
         uploads.remove_partial_files()
         maker.remove_partial_files()
+        watcher.resume()  # clips not looked at yet (e.g. the app was closed)
         yield
 
     app = FastAPI(title="Short Video Editor", lifespan=lifespan)
@@ -243,8 +252,22 @@ def create_app(
         store.delete()
         return Response(status_code=204)
 
+    def with_summary(upload: Upload) -> Upload:
+        """The upload, with whether the chat knows what happens in it."""
+        if upload.kind == "music":
+            return upload
+        state = watcher.state(upload.id)
+        summary = None if state else watcher.summary(upload.id)
+        if summary:
+            state = summary.state
+        return upload.model_copy(update=dict(
+            summary_state=state,
+            summary=summary.overview if summary and summary.state == "done" else None,
+            summary_message=summary.message if summary else None,
+        ))
+
     def upload_list() -> UploadList:
-        files = uploads.list()
+        files = [with_summary(f) for f in uploads.list()]
         return UploadList(
             files=files,
             clip_seconds=clip_seconds(files),
@@ -258,6 +281,7 @@ def create_app(
             max_text_items=MAX_TEXT_ITEMS,
             music_levels=list(MUSIC_LEVELS),
             default_music_level=DEFAULT_MUSIC_LEVEL,
+            watch_message=watcher.message(),
         )
 
     @app.get("/api/uploads")
@@ -290,7 +314,10 @@ def create_app(
                             f"The limit is {minutes(MAX_CLIP_SECONDS)}. "
                             "Remove a clip, or use a shorter one.",
                         )
-                return uploads.add(temp_path, name, kind, seconds)
+                saved = uploads.add(temp_path, name, kind, seconds)
+            if kind != "music":
+                watcher.add(saved.id)  # in the background: the upload doesn't wait
+            return with_summary(saved)
         finally:
             temp_path.unlink(missing_ok=True)  # only still there if the file was refused
 
@@ -312,9 +339,21 @@ def create_app(
                 raise HTTPException(409, BUSY_MESSAGE)
             if finder.is_running():
                 raise HTTPException(409, LISTENING_MESSAGE)
-            if not uploads.delete(upload_id):
+            watcher.forget(upload_id)
+            with watcher.reading:  # waits a moment if the app is reading this file
+                deleted = uploads.delete(upload_id)
+            if not deleted:
                 raise HTTPException(404, "That file was not found. It may already be deleted.")
         return Response(status_code=204)
+
+    @app.post("/api/uploads/{upload_id}/summary", status_code=202)
+    def look_again(upload_id: str) -> UploadList:
+        """Look at a clip or picture again (e.g. after it failed)."""
+        upload = uploads.get(upload_id)
+        if upload is None or upload.kind == "music":
+            raise HTTPException(404, "That file was not found. It may already be deleted.")
+        watcher.add(upload_id)
+        return upload_list()
 
     @app.get("/api/uploads/{upload_id}/thumbnail")
     def upload_thumbnail(upload_id: str) -> FileResponse:
@@ -434,7 +473,14 @@ def create_app(
         while history[0].role != "user":  # Claude's conversation must start with the user
             history = history[1:]
         try:
-            system = build_system_prompt(files, current, seconds_for(clip_ids, current.transition))
+            seen = {}  # what happens in each clip the app has looked at
+            for f in files:
+                summary = watcher.summary(f.id) if f.kind != "music" else None
+                if summary and summary.state == "done":
+                    seen[f.id] = describe(summary, f.kind)
+            system = build_system_prompt(
+                files, current, seconds_for(clip_ids, current.transition), seen
+            )
             answer = planner(key, system, history)
         except ChatError as error:
             raise HTTPException(error.status_code, str(error)) from None

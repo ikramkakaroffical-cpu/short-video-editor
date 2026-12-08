@@ -10,6 +10,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main
+from app.captions import Word
+from app.clip_summary import AiMoment, AiSummary
+from app.clip_watcher import ClipWatcher
 from app.key_store import KeyStore
 from app.uploads import UploadStore
 from app.video_job import VideoMaker
@@ -20,11 +23,41 @@ FIXTURES = Path(__file__).parent / "fixtures"
 BUSY_STATES = ("running", "preparing", "listening")
 
 
+class PretendSummarizer:
+    """A pretend Claude for looking at clips: describes what it was given and
+    remembers each call."""
+
+    def __init__(self, error: Exception | None = None):
+        self.error = error
+        self.calls = []
+
+    def __call__(self, key, frames, speech, kind, seconds):
+        self.calls.append(dict(key=key, frames=frames, speech=speech, kind=kind, seconds=seconds))
+        if self.error:
+            raise self.error
+        return AiSummary(
+            overview=f"A {kind} with {len(frames)} pictures.",
+            moments=[AiMoment(start=0, end=None, what="something happens")],
+        )
+
+
+def pretend_listener(sound, on_progress):
+    """A pretend speech model: always hears the same two words."""
+    on_progress(1.0)
+    return "en", [Word("Hello", 0.2, 0.5), Word("there.", 0.6, 0.9)]
+
+
 def make_test_app(tmp_path: Path, **parts) -> TestClient:
     """The real app, with every store and job in tmp_path. Pass e.g.
-    video_maker=... or caption_finder=... to use your own. Use it in a `with`."""
+    video_maker=... or caption_finder=... to use your own. Use it in a `with`.
+    Clips are looked at with a pretend Claude and speech model unless you pass
+    your own clip_watcher."""
     parts.setdefault("key_store", KeyStore(tmp_path / "api_key.json"))
     parts.setdefault("upload_store", UploadStore(tmp_path / "uploads"))
+    parts.setdefault("clip_watcher", ClipWatcher(
+        parts["upload_store"], parts["key_store"],
+        summarizer=PretendSummarizer(), listener=pretend_listener,
+    ))
     parts.setdefault("video_maker", VideoMaker(tmp_path / "outputs"))
     parts.setdefault("frontend_dir", tmp_path / "no-frontend")
     return TestClient(main.create_app(**parts))
@@ -36,6 +69,15 @@ def upload(client: TestClient, path: Path, name: str | None = None) -> str:
         response = client.post("/api/uploads", files={"file": (name or path.name, f)})
     assert response.status_code == 201, response.text
     return response.json()["id"]
+
+
+def wait_until_seen(watcher: ClipWatcher, seconds: float = 60) -> None:
+    """Wait until the watcher has looked at every clip in its line."""
+    deadline = time.time() + seconds
+    while not watcher.is_idle():
+        if time.time() > deadline:
+            raise AssertionError("looking at the clips took too long")
+        time.sleep(0.05)
 
 
 def wait_for(client: TestClient, address: str, seconds: float = 120) -> dict:
