@@ -63,7 +63,7 @@ class ClipWatcher:
     def resume(self) -> None:
         """Look at every clip and picture that has no summary yet (e.g. uploaded
         before the app was closed, or before this app could look at clips), or
-        one made with fewer pictures than the app takes now (PICTURES_VERSION)."""
+        one made the older way (PICTURES_VERSION: fewer pictures, no "where")."""
         for upload in self._store.list():
             if upload.kind == "music":
                 continue
@@ -71,10 +71,8 @@ class ClipWatcher:
             if summary is None:
                 self.add(upload.id)
             elif summary.pictures_version < PICTURES_VERSION:
-                # Made with fewer pictures: look again. A picture upload is always
-                # one picture, so a finished one is kept.
-                if not (upload.kind == "picture" and summary.state == "done"):
-                    self.add(upload.id)
+                # Made by an older way of looking (fewer pictures, no "where"): look again.
+                self.add(upload.id)
 
     def forget(self, upload_id: str) -> None:
         """Don't look at this upload (it is being deleted)."""

@@ -113,10 +113,10 @@ def test_a_long_run_of_words_is_split():
 
 def test_the_summary_is_tidied_and_kept_inside_the_clip():
     answer = AiSummary(overview="A day\nat the beach.\x07", moments=[
-        AiMoment(start=6, end=20, what="dog jumps"),
-        AiMoment(start=-1, end=3, what="wide shot of a beach"),
-        AiMoment(start=4, end=2, what="person laughs"),  # end before start: a moment
-        AiMoment(start=float("nan"), end=None, what="   "),  # empty: dropped
+        AiMoment(start=6, end=20, what="dog jumps", where=None),
+        AiMoment(start=-1, end=3, what="wide shot of a beach", where=None),
+        AiMoment(start=4, end=2, what="person laughs", where=None),  # end before start: a moment
+        AiMoment(start=float("nan"), end=None, what="   ", where=None),  # empty: dropped
     ])
     summary = finished_summary(answer, [SpokenLine(start=1, text="Hi")], seconds=8.0)
     assert summary.state == "done"
@@ -131,7 +131,7 @@ def test_the_summary_is_tidied_and_kept_inside_the_clip():
 
 def test_long_answers_are_cut_short():
     answer = AiSummary(overview="x" * 1000,
-                       moments=[AiMoment(start=0, end=None, what="y" * 500)] * 50)
+                       moments=[AiMoment(start=0, end=None, what="y" * 500, where=None)] * 50)
     summary = finished_summary(answer, [], seconds=10)
     assert len(summary.overview) == clip_summary.MAX_OVERVIEW_CHARS
     assert len(summary.moments) == clip_summary.MAX_MOMENTS
@@ -595,7 +595,7 @@ def store_with_old_summaries(tmp_path, media, uploads):
 
 
 @needs_ffmpeg
-def test_summaries_made_with_fewer_pictures_are_made_again_on_start(media, tmp_path):
+def test_summaries_made_the_older_way_are_made_again_on_start(media, tmp_path):
     store, (old_clip, old_picture) = store_with_old_summaries(
         tmp_path, media, [("clip.mp4", "video", media["video"]), ("photo.png", "picture", media["picture"])]
     )
@@ -608,12 +608,13 @@ def test_summaries_made_with_fewer_pictures_are_made_again_on_start(media, tmp_p
     client, watcher, claude = watching_app(tmp_path)
     with client:
         wait_until_seen(watcher)
-    # Only the old clip: a picture is always one picture, and the new one is current.
-    assert [c["kind"] for c in claude.calls] == ["video"]
-    remade = json.loads(store.read_summary(old_clip))
-    assert remade["pictures_version"] == clip_summary.PICTURES_VERSION
-    assert remade["overview"] != "old summary"
-    assert json.loads(store.read_summary(old_picture))["overview"] == "old summary"
+    # The old clip and the old picture (it needs "where" now); the new one is current.
+    assert sorted(c["kind"] for c in claude.calls) == ["picture", "video"]
+    for old in (old_clip, old_picture):
+        remade = json.loads(store.read_summary(old))
+        assert remade["pictures_version"] == clip_summary.PICTURES_VERSION
+        assert remade["overview"] != "old summary"
+    assert json.loads(store.read_summary(new_clip.id))["overview"] == "new"
 
 
 @needs_ffmpeg

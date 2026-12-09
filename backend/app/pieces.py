@@ -8,6 +8,9 @@ covers every cut:
   - remove a middle part: two pieces of the same clip, before and after it;
   - split and reuse: pieces of one clip in different places;
   - speed up or slow down: a speed per piece.
+Each piece also says how it fills the tall screen: "fit" (whole picture, black
+bars) or "fill" (zoomed in, the extra cut off), and when filling which part
+stays in view (left, centre or right).
 A picture is a still clip of PICTURE_SECONDS: a piece of it shows it for
 (end - start) seconds, and its speed is always 1.
 
@@ -20,6 +23,7 @@ from pydantic import BaseModel
 
 from app.config import MAX_CLIP_SECONDS
 from app.media import PICTURE_SECONDS
+from app.render import DEFAULT_FIT, DEFAULT_KEEP, FITS, KEEPS
 from app.uploads import Upload
 
 MIN_SPEED, MAX_SPEED = 0.25, 4.0
@@ -40,6 +44,8 @@ class Piece(BaseModel):
     start: float = 0.0  # seconds inside the clip
     end: float | None = None  # seconds inside the clip; None = until the clip ends
     speed: float = 1.0
+    fit: str = DEFAULT_FIT  # "fit" or "fill"
+    keep: str = DEFAULT_KEEP  # "left", "centre" or "right" (when filling)
 
 
 def clip_length(upload: Upload) -> float:
@@ -108,7 +114,12 @@ def check_pieces(pieces: list[Piece], uploads: dict[str, Upload]) -> list[Piece]
                 f"{name}: the speed must be between {MIN_SPEED:g}x (slow motion) "
                 f"and {MAX_SPEED:g}x (fast)."
             )
-        done = Piece(clip=piece.clip, start=piece.start, end=min(end, length), speed=speed)
+        if piece.fit not in FITS:
+            raise ValueError(f'{name}: choose "fit" (black bars) or "fill" (zoomed in).')
+        if piece.keep not in KEEPS:
+            raise ValueError(f"{name}: the part to keep in view must be left, centre or right.")
+        done = Piece(clip=piece.clip, start=piece.start, end=min(end, length), speed=speed,
+                     fit=piece.fit, keep=piece.keep)
         if piece_seconds(done) < MIN_PIECE_SECONDS:
             raise ValueError(f"{name}: it is too short. Each piece must last at least "
                              f"{seconds_text(MIN_PIECE_SECONDS)}.")

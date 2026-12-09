@@ -15,7 +15,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.jobs import JobRunner
-from app.render import Clip, Music, render
+from app.render import DEFAULT_QUALITY, Clip, Music, render
 from app.text import TextItem
 
 logger = logging.getLogger("uvicorn.error")
@@ -49,6 +49,7 @@ class VideoMaker(JobRunner):
         stamp: str | None = None,
         texts: Sequence[TextItem] = (),
         music: Music | None = None,
+        quality: str = DEFAULT_QUALITY,
     ) -> bool:
         """Start making a video. Returns False if one is already being made.
         `stamp` (like 20261206-153012) names the video after the user's own
@@ -58,7 +59,8 @@ class VideoMaker(JobRunner):
             return False
         name = self._new_name(stamp if stamp and STAMP.fullmatch(stamp) else None)
         return self._begin(
-            VideoJob(state="running"), self._make, clips, transitions, texts, music, name
+            VideoJob(state="running"), self._make, clips, transitions, texts, music, quality,
+            name
         )
 
     def video_path(self, name: str) -> Path | None:
@@ -80,6 +82,7 @@ class VideoMaker(JobRunner):
         transitions: list[str],
         texts: Sequence[TextItem],
         music: Music | None,
+        quality: str,
         name: str,
     ) -> None:
         partial = self.folder / f"{name}.part"
@@ -89,6 +92,7 @@ class VideoMaker(JobRunner):
                 lambda fraction: self._update(progress=fraction),
                 texts=texts,
                 music=music,
+                quality=quality,
             )
             partial.replace(self.folder / name)
             self._update(state="done", progress=1.0, video=name)

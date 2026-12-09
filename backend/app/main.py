@@ -32,8 +32,8 @@ from app.pieces import (
     check_pieces, check_video_length, piece_seconds, whole_clips,
 )
 from app.render import (
-    DEFAULT_MUSIC_LEVEL, MUSIC_LEVELS, TRANSITION_SECONDS, TRANSITIONS, Clip, Music,
-    check_music_level, check_plan,
+    DEFAULT_MUSIC_LEVEL, DEFAULT_QUALITY, FITS, KEEPS, MUSIC_LEVELS, QUALITIES,
+    TRANSITION_SECONDS, TRANSITIONS, Clip, Music, check_music_level, check_plan,
     total_seconds,
 )
 from app.text import MAX_TEXT_CHARS, MAX_TEXT_ITEMS, STYLES, TextItem, check_texts
@@ -79,6 +79,10 @@ class UploadList(BaseModel):
     speeds: list[float] = SPEEDS  # the speeds offered for a piece of a clip
     max_pieces: int = MAX_PIECES
     max_video_seconds: float = MAX_VIDEO_SECONDS  # the finished video's longest length
+    fits: list[str] = FITS  # how a piece fills the screen: fit (black bars) or fill (zoom)
+    keeps: list[str] = list(KEEPS)  # which part stays in view when filling
+    qualities: list[str] = list(QUALITIES)  # file sizes: best, smaller, smallest
+    default_quality: str = DEFAULT_QUALITY
     # While the app looks at a clip: a note for the user (e.g. the speech
     # model is downloading the first time), or None.
     watch_message: str | None = None
@@ -119,6 +123,7 @@ class EditPlan(ClipPlan):
     texts: list[TextItem] = []
     captions: CaptionPlan | None = None
     music: MusicPlan | None = None
+    quality: str = DEFAULT_QUALITY  # file size: best, smaller or smallest
 
 
 class MakeVideoRequest(EditPlan):
@@ -143,6 +148,7 @@ class ChatEdit(BaseModel):
     music: MusicPlan | None = None
     remove_music: bool = False
     caption_style: str | None = None
+    quality: str | None = None  # file size: best, smaller or smallest
 
 
 class ChatReply(BaseModel):
@@ -429,6 +435,8 @@ def create_app(
                 has_audio=sound[piece.clip],
                 start=piece.start,
                 speed=piece.speed,
+                fit=piece.fit,
+                keep=piece.keep,
             ))
         check_video_length(total_seconds(clips, transitions))
         return checked, clips
@@ -464,6 +472,8 @@ def create_app(
 
     @app.post("/api/video", status_code=202)
     def make_video(body: MakeVideoRequest) -> VideoJob:
+        if body.quality not in QUALITIES:
+            raise HTTPException(400, "Please choose a file size: Best, Smaller or Smallest.")
         with job_lock:  # so a file can't be deleted between checking and starting
             _, clips = load_clips(body)
             music = load_music(body.music)
@@ -479,7 +489,7 @@ def create_app(
                     ]
             except ValueError as error:
                 raise HTTPException(400, str(error)) from None
-            if not maker.start(clips, body.transitions, body.local_time, texts, music):
+            if not maker.start(clips, body.transitions, body.local_time, texts, music, body.quality):
                 raise HTTPException(409, BUSY_MESSAGE)
         return maker.status()
 
@@ -559,7 +569,7 @@ def create_app(
         # nothing: the screen must keep matching the work in progress.
         wants_change = action != "none" or answer != answer.model_copy(
             update=dict(clip_order=None, pieces=None, transition=None, texts=None, music=None,
-                        remove_music=False, caption_style=None)
+                        remove_music=False, caption_style=None, quality=None)
         )
         if wants_change and (maker.is_running() or finder.is_running()):
             busy = BUSY_MESSAGE if maker.is_running() else LISTENING_MESSAGE
@@ -577,6 +587,7 @@ def create_app(
                 transition=answer.transition,
                 remove_music=answer.remove_music,
                 caption_style=answer.caption_style,
+                quality=answer.quality,
             )
             # Every piece is checked, and the finished length too.
             checked, seconds = check_cut(cut, order or clip_ids, transition)

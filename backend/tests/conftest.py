@@ -37,7 +37,7 @@ class PretendSummarizer:
             raise self.error
         return AiSummary(
             overview=f"A {kind} with {len(frames)} pictures.",
-            moments=[AiMoment(start=0, end=None, what="something happens")],
+            moments=[AiMoment(start=0, end=None, what="something happens", where=None)],
         )
 
 
