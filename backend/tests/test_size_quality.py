@@ -278,3 +278,67 @@ def test_old_summaries_without_where_still_load():
     old = {"state": "done", "overview": "x", "moments": [{"start": 0, "end": None, "what": "y"}]}
     summary = ClipSummary.model_validate(old)
     assert summary.moments == [Moment(start=0, end=None, what="y")]
+
+
+# ----- The real Claude (needs CLAUDE_API_KEY in .env) -----
+
+import os  # noqa: E402
+
+from app.clip_watcher import ClipWatcher  # noqa: E402
+from app.key_store import KeyStore  # noqa: E402
+from app.uploads import UploadStore  # noqa: E402
+from tests.conftest import PretendSummarizer, pretend_listener, wait_until_seen  # noqa: E402
+from tests.test_chat_api import say  # noqa: E402
+
+needs_key = pytest.mark.skipif(not os.environ.get("CLAUDE_API_KEY"), reason="no CLAUDE_API_KEY in .env")
+
+
+class DogOnTheRight(PretendSummarizer):
+    """Pretends the clip shows a dog on the right (only the chat is real)."""
+
+    def __call__(self, key, frames, speech, kind, seconds):
+        return AiSummary(overview="A dog runs on a wide beach.", moments=[
+            AiMoment(start=0, end=2, what="a dog runs along the sand", where="right"),
+        ])
+
+
+@pytest.mark.live
+@needs_ffmpeg
+@needs_key
+def test_live_claude_fills_and_keeps_the_dog_in_view(tmp_path, bands):
+    keys = KeyStore(tmp_path / "api_key.json")
+    keys.save(os.environ["CLAUDE_API_KEY"])
+    store = UploadStore(tmp_path / "uploads")
+    watcher = ClipWatcher(store, keys, summarizer=DogOnTheRight(), listener=pretend_listener)
+    with make_test_app(tmp_path, key_store=keys, upload_store=store, clip_watcher=watcher) as client:
+        clip = upload(client, bands["clip"], "beach.mp4")
+        wait_until_seen(watcher)
+        body = say(client, "Fill the whole screen with no black bars and keep the dog in view. "
+                           "Make the file small enough for WhatsApp, then make the video.").json()
+    assert body["action"] == "make_video", body
+    [piece] = body["edit"]["pieces"]
+    assert (piece["clip"], piece["fit"], piece["keep"]) == (clip, "fill", "right")
+    assert body["edit"]["quality"] in ("smaller", "smallest")
+
+
+@pytest.mark.live
+@needs_ffmpeg
+@needs_key
+def test_live_claude_says_where_the_main_thing_is(tmp_path):
+    picture = tmp_path / "square.png"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=white:s=640x360",
+         "-vf", "drawbox=x=500:y=130:w=100:h=100:color=red:t=fill", "-frames:v", "1", str(picture)],
+        check=True, timeout=120,
+    )
+    keys = KeyStore(tmp_path / "api_key.json")
+    keys.save(os.environ["CLAUDE_API_KEY"])
+    store = UploadStore(tmp_path / "uploads")
+    watcher = ClipWatcher(store, keys)  # the real Claude
+    with make_test_app(tmp_path, key_store=keys, upload_store=store, clip_watcher=watcher) as client:
+        photo = upload(client, picture, "square.png")
+        wait_until_seen(watcher, seconds=180)
+    summary = ClipSummary.model_validate_json(store.read_summary(photo))
+    assert summary.state == "done", summary
+    said = [m.where for m in summary.moments if m.where]
+    assert said and set(said) == {"right"}, summary  # the red square is on the right
