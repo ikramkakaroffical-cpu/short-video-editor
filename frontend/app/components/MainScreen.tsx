@@ -20,6 +20,7 @@ const START_SETTINGS: ChatSettings = {
   texts: [],
   music: null,
   caption_style: "clean",
+  quality: "best",
   captions_ready: false,
 };
 

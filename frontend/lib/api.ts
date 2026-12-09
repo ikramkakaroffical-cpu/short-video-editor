@@ -119,12 +119,19 @@ export type UploadList = {
   speeds?: number[]; // the speeds offered for a piece of a clip
   max_pieces?: number;
   max_video_seconds?: number; // the finished video's longest length
+  fits?: string[]; // how a piece fills the screen: "fit" (black bars) or "fill" (zoomed in)
+  keeps?: string[]; // which part stays in view when filling: left, centre, right
+  qualities?: string[]; // file sizes: best, smaller, smallest
+  default_quality?: string;
   watch_message?: string | null; // e.g. the speech model is downloading the first time
 };
 
 // Used when an older backend doesn't send them.
 export const DEFAULT_SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 export const DEFAULT_MAX_PIECES = 30;
+export const DEFAULT_FITS = ["fit", "fill"];
+export const DEFAULT_KEEPS = ["left", "centre", "right"];
+export const DEFAULT_QUALITIES = ["best", "smaller", "smallest"];
 
 export function isBeingLookedAt(file: UploadedFile): boolean {
   return file.summary_state === "waiting" || file.summary_state === "watching";
@@ -161,8 +168,17 @@ export type TextItem = { text: string; style: string; start: number; end: number
 export type CaptionLine = { text: string; start: number; end: number };
 
 // A piece of a clip or picture: from when to when inside it (seconds of the
-// clip itself), and how fast (0.5 = slow motion, 2 = twice as fast).
-export type Piece = { clip: string; start: number; end: number; speed: number };
+// clip itself), and how fast (0.5 = slow motion, 2 = twice as fast). It fits
+// the tall screen with black bars ("fit", the default) or fills it, zoomed in
+// ("fill"), keeping the left, centre or right in view.
+export type Piece = {
+  clip: string;
+  start: number;
+  end: number;
+  speed: number;
+  fit?: string;
+  keep?: string;
+};
 
 /** How long a piece lasts in the finished video. */
 export function pieceSeconds(piece: Piece): number {
@@ -186,6 +202,7 @@ export type EditPlan = ClipPlan & {
   texts: TextItem[];
   captions?: { style: string; lines: CaptionLine[] };
   music?: MusicChoice;
+  quality?: string; // file size: best, smaller or smallest
 };
 
 export type CaptionJob = {
@@ -205,7 +222,8 @@ export function isListening(job: CaptionJob | null): boolean {
 }
 
 /** A short label for "these pieces joined with these transitions", to tell
- * whether captions still match the clips. */
+ * whether captions still match the clips. Fit and fill don't change the sound,
+ * so they are left out. */
 export function clipsKey(plan: { pieces?: Piece[]; transitions: string[] }): string {
   const n = (x: number) => Number(x.toFixed(3));
   const pieces = (plan.pieces ?? []).map((p) => `${p.clip}@${n(p.start)}-${n(p.end)}x${n(p.speed)}`);
@@ -258,6 +276,7 @@ export type ChatSettings = {
   texts: TextItem[];
   music: MusicChoice | null;
   caption_style: string;
+  quality: string; // file size: best, smaller or smallest
   captions_ready: boolean; // captions were found and still fit the clips
 };
 
@@ -271,6 +290,7 @@ export type ChatEdit = {
   music: MusicChoice | null;
   remove_music: boolean;
   caption_style: string | null;
+  quality?: string | null; // file size
 };
 
 export type ChatAction = "none" | "make_video" | "find_captions";
