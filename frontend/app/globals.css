@@ -658,6 +658,44 @@ progress {
   font-weight: 600;
 }
 
+/* Pieces of clips: one card per piece, in the order the video plays them. */
+.piece-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.piece-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+}
+
+.piece-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.piece-row .row-controls select {
+  flex: 0 1 auto;
+  min-width: 8.5rem;
+}
+
+.piece-length {
+  min-width: 2.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.add-piece .link-button {
+  font-weight: 600;
+}
+
 .caption-list {
   list-style: none;
   display: flex;

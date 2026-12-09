@@ -87,8 +87,15 @@ export type UploadList = {
   max_text_items: number;
   music_levels: string[]; // how loud background music can be
   default_music_level: string;
+  speeds?: number[]; // the speeds offered for a piece of a clip
+  max_pieces?: number;
+  max_video_seconds?: number; // the finished video's longest length
   watch_message?: string | null; // e.g. the speech model is downloading the first time
 };
+
+// Used when an older backend doesn't send them.
+export const DEFAULT_SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+export const DEFAULT_MAX_PIECES = 30;
 
 export function isBeingLookedAt(file: UploadedFile): boolean {
   return file.summary_state === "waiting" || file.summary_state === "watching";
@@ -124,8 +131,22 @@ export type TextItem = { text: string; style: string; start: number; end: number
 // A caption from the voice: its words and when it shows.
 export type CaptionLine = { text: string; start: number; end: number };
 
-// Clip and picture ids in order, and one transition for each join between two.
-export type ClipPlan = { clips: string[]; transitions: string[] };
+// A piece of a clip or picture: from when to when inside it (seconds of the
+// clip itself), and how fast (0.5 = slow motion, 2 = twice as fast).
+export type Piece = { clip: string; start: number; end: number; speed: number };
+
+/** How long a piece lasts in the finished video. */
+export function pieceSeconds(piece: Piece): number {
+  return (piece.end - piece.start) / piece.speed;
+}
+
+/** One piece per clip or picture: each whole, at normal speed. */
+export function wholePieces(clips: UploadedFile[]): Piece[] {
+  return clips.map((c) => ({ clip: c.id, start: 0, end: c.seconds, speed: 1 }));
+}
+
+// The pieces of clips in order, and one transition for each join between two.
+export type ClipPlan = { pieces: Piece[]; transitions: string[] };
 
 // Background music: an uploaded music file and how loud it is.
 export type MusicChoice = { id: string; volume: string };
@@ -144,8 +165,9 @@ export type CaptionJob = {
   message: string | null; // download note, no speech, or failure
   language: string | null; // language code heard, e.g. "en"
   captions: CaptionLine[];
-  // The clips and transitions the captions were found for.
+  // The pieces of clips and transitions the captions were found for.
   clips: string[];
+  pieces?: Piece[];
   transitions: string[];
 };
 
@@ -153,10 +175,12 @@ export function isListening(job: CaptionJob | null): boolean {
   return job?.state === "preparing" || job?.state === "listening";
 }
 
-/** A short label for "these clips joined with these transitions", to tell
+/** A short label for "these pieces joined with these transitions", to tell
  * whether captions still match the clips. */
-export function clipsKey(plan: ClipPlan): string {
-  return `${plan.clips.join(",")}|${plan.transitions.join(",")}`;
+export function clipsKey(plan: { pieces?: Piece[]; transitions: string[] }): string {
+  const n = (x: number) => Number(x.toFixed(3));
+  const pieces = (plan.pieces ?? []).map((p) => `${p.clip}@${n(p.start)}-${n(p.end)}x${n(p.speed)}`);
+  return `${pieces.join(",")}|${plan.transitions.join(",")}`;
 }
 
 export async function getCaptionJob(): Promise<CaptionJob> {
@@ -201,6 +225,7 @@ export type ChatTurn = { role: "user" | "assistant"; content: string };
 // What the settings are now, so the chat changes only what the user asks.
 export type ChatSettings = {
   transition: string;
+  pieces: Piece[] | null; // null: whole clips, in the list order
   texts: TextItem[];
   music: MusicChoice | null;
   caption_style: string;
@@ -211,6 +236,7 @@ export type ChatSettings = {
 // The backend has already checked them.
 export type ChatEdit = {
   clip_order: string[] | null; // every clip and picture, in the new order
+  pieces?: Piece[] | null; // the pieces to use, in order; [] means whole clips again
   transition: string | null;
   texts: TextItem[] | null; // the full new list; [] removes all text
   music: MusicChoice | null;

@@ -11,6 +11,7 @@ import {
   uploadFile,
   type ChatOrder,
   type ChatSettings,
+  type Piece,
   type UploadList,
   type UploadedFile,
 } from "@/lib/api";
@@ -177,6 +178,13 @@ export default function UploadPanel({ order = null, onSettingsChange }: Props) {
   const latestRequest = useRef(0); // so an older, slower list answer can't win
   const [barOrder, setBarOrder] = useState<ChatOrder | null>(null); // passed on after reordering
   const followedOrder = useRef(0); // each order is followed once
+  // The pieces the video uses (from the settings below), and whether they were cut.
+  const [pieces, setPieces] = useState<{ pieces: Piece[]; cut: boolean } | null>(null);
+  const onPiecesChange = useCallback(
+    (used: Piece[], cut: boolean) => setPieces({ pieces: used, cut }),
+    []
+  );
+  const cut = pieces?.cut ?? false;
 
   // Reloads the list. Returns an error message, or null if it worked.
   async function refresh(): Promise<string | null> {
@@ -384,7 +392,12 @@ export default function UploadPanel({ order = null, onSettingsChange }: Props) {
       </header>
 
       {list && !empty && (
-        <Timeline clips={clips} usedSeconds={list.clip_seconds} maxSeconds={list.max_clip_seconds} />
+        <Timeline
+          clips={clips}
+          pieces={pieces?.pieces}
+          usedSeconds={list.clip_seconds}
+          maxSeconds={list.max_clip_seconds}
+        />
       )}
 
       {listError && (
@@ -450,8 +463,8 @@ export default function UploadPanel({ order = null, onSettingsChange }: Props) {
                   type="button"
                   className="icon-button"
                   aria-label={`Move ${file.name} up`}
-                  title="Move up"
-                  disabled={videoBusy || file.id === clips[0]?.id}
+                  title={cut ? "Your video is cut: change the order in the Pieces tab" : "Move up"}
+                  disabled={videoBusy || cut || file.id === clips[0]?.id}
                   onClick={() => move(file, -1)}
                 >
                   ▲
@@ -460,8 +473,8 @@ export default function UploadPanel({ order = null, onSettingsChange }: Props) {
                   type="button"
                   className="icon-button"
                   aria-label={`Move ${file.name} down`}
-                  title="Move down"
-                  disabled={videoBusy || file.id === clips[clips.length - 1]?.id}
+                  title={cut ? "Your video is cut: change the order in the Pieces tab" : "Move down"}
+                  disabled={videoBusy || cut || file.id === clips[clips.length - 1]?.id}
                   onClick={() => move(file, 1)}
                 >
                   ▼
@@ -493,6 +506,7 @@ export default function UploadPanel({ order = null, onSettingsChange }: Props) {
           onBusyChange={setVideoBusy}
           order={barOrder}
           onSettingsChange={onSettingsChange}
+          onPiecesChange={onPiecesChange}
         />
       )}
     </section>

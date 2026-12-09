@@ -16,6 +16,7 @@ type Props = {
 
 const START_SETTINGS: ChatSettings = {
   transition: "fade",
+  pieces: null,
   texts: [],
   music: null,
   caption_style: "clean",
