@@ -5,7 +5,8 @@ import ChatPanel from "@/app/components/ChatPanel";
 import MainScreen from "@/app/components/MainScreen";
 import UploadPanel from "@/app/components/UploadPanel";
 import { toTextItems } from "@/app/components/TextItemsEditor";
-import type { ChatReply, ChatSettings, UploadedFile } from "@/lib/api";
+import { toPieces, usablePieces } from "@/app/components/PiecesEditor";
+import { forgetAppVersion, type ChatReply, type ChatSettings, type UploadedFile } from "@/lib/api";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -56,6 +57,11 @@ class FakeXHR {
   }
 }
 
+// A whole clip as one piece of the video: from its start to its end, at normal speed.
+function whole(file: UploadedFile) {
+  return { clip: file.id, start: 0, end: file.seconds, speed: 1 };
+}
+
 const ACCEPTED = [".mp4", ".mov", ".webm", ".mkv", ".jpg", ".jpeg", ".png", ".webp", ".mp3", ".wav", ".m4a"];
 
 const TRANSITIONS = ["none", "fade", "dissolve", "slideleft", "wipeleft"];
@@ -70,6 +76,7 @@ type CaptionJobAnswer = {
   language: string | null;
   captions: { text: string; start: number; end: number }[];
   clips: string[];
+  pieces?: { clip: string; start: number; end: number; speed: number }[];
   transitions: string[];
 };
 const CAPTIONS_IDLE: CaptionJobAnswer = {
@@ -147,7 +154,10 @@ function fakeBackend(
         return json({ detail: "One of the clips was not found. Please refresh the page and try again." }, 400);
       }
       const body = JSON.parse(init!.body as string);
-      captionJob = { ...CAPTIONS_IDLE, state: "preparing", clips: body.clips, transitions: body.transitions };
+      captionJob = {
+        ...CAPTIONS_IDLE, state: "preparing", pieces: body.pieces,
+        clips: body.pieces.map((p: { clip: string }) => p.clip), transitions: body.transitions,
+      };
       return json(captionJob, 202);
     }
     if (url === "/api/chat" && method === "POST") {
@@ -229,7 +239,7 @@ describe("layout: timeline, video length, tabs", () => {
     const text = await screen.findByRole("tab", { name: /^Text/ });
     text.focus();
     await userEvent.keyboard("{End}");
-    expect(screen.getByRole("tab", { name: /^Transition/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Pieces/ })).toHaveAttribute("aria-selected", "true");
     await userEvent.keyboard("{Home}");
     expect(text).toHaveAttribute("aria-selected", "true");
     for (const tab of screen.getAllByRole("tab")) {
@@ -245,8 +255,8 @@ describe("layout: timeline, video length, tabs", () => {
     text.focus();
     await userEvent.keyboard("{ArrowRight}");
     expect(screen.getByRole("tab", { name: /^Captions/ })).toHaveAttribute("aria-selected", "true");
-    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
-    expect(screen.getByRole("tab", { name: /^Transition/ })).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}"); // past Text, round to the last tab
+    expect(screen.getByRole("tab", { name: /^Pieces/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("lists music last, in its own Music group, even if it was uploaded first", async () => {
@@ -313,7 +323,7 @@ describe("layout: timeline, video length, tabs", () => {
 });
 
 const START: ChatSettings = {
-  transition: "fade", texts: [], music: null, caption_style: "clean", captions_ready: false,
+  transition: "fade", pieces: null, texts: [], music: null, caption_style: "clean", captions_ready: false,
 };
 
 describe("chat half", () => {
@@ -411,6 +421,7 @@ describe("the chat does the work", () => {
       messages: [{ role: "user", content: "Make it shorter" }],
       current: {
         transition: "wipeleft",
+        pieces: null, // not cut: whole clips
         texts: [],
         music: { id: SONG.id, volume: "medium" },
         caption_style: "clean",
@@ -487,7 +498,7 @@ describe("the chat does the work", () => {
     expect(reorder.body.ids).toEqual([SECOND.id, CLIP.id, SONG.id]); // music stays last
     expect(reorder.index).toBeLessThan(video.index); // the order is saved first
     expect(video.body).toEqual({
-      clips: [SECOND.id, CLIP.id],
+      pieces: [whole(SECOND), whole(CLIP)],
       transitions: ["dissolve"],
       texts: [{ text: "Summer trip", style: "highlight", start: 0, end: 4.5 }],
       music: { id: SONG.id, volume: "quiet" },
@@ -552,7 +563,7 @@ describe("the chat does the work", () => {
 
     await waitFor(() => expect(calls(fetchMock, "/api/captions", "POST")).toHaveLength(1));
     expect(calls(fetchMock, "/api/captions", "POST")[0].body).toEqual({
-      clips: [CLIP.id, SECOND.id],
+      pieces: [whole(CLIP), whole(SECOND)],
       transitions: ["none"],
     });
     expect(screen.getByRole("tab", { name: /^Captions/ })).toHaveAttribute("aria-selected", "true");
@@ -598,7 +609,7 @@ describe("make video bar", () => {
       ([url, init]) => url === "/api/video" && init?.method === "POST"
     )!;
     expect(JSON.parse(sent[1]!.body as string)).toEqual({
-      clips: ["aaaaaaaaaaaa", "eeeeeeeeeeee"], // music left out
+      pieces: [whole(CLIP), whole(second)], // music left out
       transitions: ["wipeleft"],
       texts: [],
       local_time: expect.stringMatching(/^\d{8}-\d{6}$/), // names the video by the user's clock
@@ -734,7 +745,7 @@ describe("captions from the voice", () => {
       { text: "Hello everyone.", start: 0, end: 1.4 },
       { text: "Welcom to my", start: 1.6, end: 2.6 },
     ],
-    clips: ["ffffffffffff"], transitions: [],
+    clips: ["ffffffffffff"], pieces: [whole(SPEECH)], transitions: [],
   };
   const DOWNLOADING: CaptionJobAnswer = {
     ...CAPTIONS_IDLE, state: "preparing",
@@ -756,7 +767,7 @@ describe("captions from the voice", () => {
     render(<UploadPanel />);
     await openTab("Captions");
     await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
-    expect(postedTo(fetchMock, "/api/captions")).toEqual({ clips: ["ffffffffffff"], transitions: [] });
+    expect(postedTo(fetchMock, "/api/captions")).toEqual({ pieces: [whole(SPEECH)], transitions: [] });
 
     expect(await screen.findByText(/Downloading the speech model/, {}, { timeout: 3000 })).toBeInTheDocument();
     expect(await screen.findByText("Listening to your video… 50%", {}, { timeout: 3000 })).toBeInTheDocument();
@@ -813,7 +824,9 @@ describe("captions from the voice", () => {
   });
 
   it("sets captions aside when the clips change, and doesn't send them", async () => {
-    const TWO_FOUND = { ...FOUND, clips: ["ffffffffffff", "aaaaaaaaaaaa"], transitions: ["fade"] };
+    const TWO_FOUND = {
+      ...FOUND, clips: [SPEECH.id, CLIP.id], pieces: [whole(SPEECH), whole(CLIP)], transitions: ["fade"],
+    };
     const { fetchMock } = fakeBackend([SPEECH, CLIP], { captionJobs: [CAPTIONS_IDLE, TWO_FOUND] });
     render(<UploadPanel />);
     await openTab("Captions");
@@ -830,7 +843,9 @@ describe("captions from the voice", () => {
   });
 
   it("still notices changed clips after a page refresh in the middle of listening", async () => {
-    const TWO_FOUND = { ...FOUND, clips: ["ffffffffffff", "aaaaaaaaaaaa"], transitions: ["fade"] };
+    const TWO_FOUND = {
+      ...FOUND, clips: [SPEECH.id, CLIP.id], pieces: [whole(SPEECH), whole(CLIP)], transitions: ["fade"],
+    };
     const STILL_LISTENING = { ...TWO_FOUND, state: "listening", progress: 0.5, captions: [] };
     fakeBackend([SPEECH, CLIP], { captionJobs: [STILL_LISTENING, TWO_FOUND] });
     render(<UploadPanel />); // as if the page was just refreshed
@@ -875,7 +890,9 @@ describe("captions from the voice", () => {
   });
 
   it("warns in the bottom bar that captions will be left out after the clips change", async () => {
-    const TWO_FOUND = { ...FOUND, clips: ["ffffffffffff", "aaaaaaaaaaaa"], transitions: ["fade"] };
+    const TWO_FOUND = {
+      ...FOUND, clips: [SPEECH.id, CLIP.id], pieces: [whole(SPEECH), whole(CLIP)], transitions: ["fade"],
+    };
     fakeBackend([SPEECH, CLIP], { captionJobs: [CAPTIONS_IDLE, TWO_FOUND] });
     render(<UploadPanel />);
     await openTab("Captions");
@@ -1261,9 +1278,271 @@ describe("the chat sees your clips", () => {
   });
 
   it("says plainly on the chat what leaves the PC", () => {
-    render(<ChatPanel current={{ transition: "fade", texts: [], music: null, caption_style: "clean", captions_ready: false }} onReply={() => {}} />);
+    render(<ChatPanel current={{ transition: "fade", pieces: null, texts: [], music: null, caption_style: "clean", captions_ready: false }} onReply={() => {}} />);
     expect(screen.getByText(/still pictures from them to Claude \(Anthropic\)/)).toBeInTheDocument();
     expect(screen.getByText(/The sound stays on your PC/)).toBeInTheDocument();
     expect(screen.getByText(/ask me what's in them/)).toBeInTheDocument();
+  });
+});
+
+describe("cut clips into pieces", () => {
+  const SUNSET: UploadedFile = { ...CLIP, id: "dddddddddddd", name: "sunset.png", kind: "picture", seconds: 3 };
+
+  function posted(fetchMock: ReturnType<typeof vi.fn>, address: string) {
+    const all = fetchMock.mock.calls.filter(
+      ([url, init]) => url === address && (init as RequestInit)?.method === "POST"
+    );
+    return all.map(([, init]) => JSON.parse((init as RequestInit).body as string));
+  }
+
+  async function renderPage() {
+    render(<MainScreen keyHint="…abcd" onChangeKey={() => {}} />);
+    await screen.findByText("beach.mp4");
+  }
+
+  async function say(text: string) {
+    await userEvent.type(screen.getByLabelText("Message"), text);
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  }
+
+  it("shows each whole clip as a piece until something is cut", async () => {
+    fakeBackend([CLIP, SUNSET]);
+    render(<UploadPanel />);
+    await openTab("Pieces");
+    expect(screen.getByText("1. beach.mp4")).toBeInTheDocument();
+    expect(screen.getByText("2. sunset.png")).toBeInTheDocument();
+    expect(screen.getByLabelText("Piece 1 ends at (seconds in the clip)")).toHaveValue(12.4);
+    expect(screen.getByLabelText("Speed of piece 2")).toBeDisabled(); // a picture
+    expect(screen.queryByRole("button", { name: "Use whole clips" })).toBeNull();
+    expect(screen.getByRole("tab", { name: /^Pieces/ })).toHaveTextContent(/^Pieces$/);
+  });
+
+  it("trims, slows down and reuses a clip, then makes the video from the pieces", async () => {
+    const { fetchMock } = fakeBackend([CLIP, SUNSET]);
+    const { container } = render(<UploadPanel />);
+    await openTab("Pieces");
+    const from = screen.getByLabelText("Piece 1 starts at (seconds in the clip)");
+    await userEvent.clear(from);
+    await userEvent.type(from, "2.4");
+    await userEvent.selectOptions(screen.getByLabelText("Speed of piece 1"), "2");
+    expect(screen.getByLabelText("Piece 1 lasts")).toHaveTextContent("0:05"); // 10 s at 2x
+    // Reuse the beach clip at the end, slowed down.
+    await userEvent.selectOptions(screen.getByLabelText("Clip for a new piece"), CLIP.id);
+    await userEvent.click(screen.getByRole("button", { name: "+ Add piece" }));
+    const to = screen.getByLabelText("Piece 3 ends at (seconds in the clip)");
+    await userEvent.clear(to);
+    await userEvent.type(to, "1");
+    await userEvent.selectOptions(screen.getByLabelText("Speed of piece 3"), "0.5");
+
+    expect(screen.getByRole("tab", { name: /^Pieces/ })).toHaveTextContent("Pieces3");
+    expect(container.querySelectorAll(".timeline-block")).toHaveLength(3);
+    // 5 + 3 + 2 s, minus two half-second fades.
+    expect(screen.getByText("Video length").parentElement).toHaveTextContent("0:09");
+    // The file list's arrows are off: the order is set in the Pieces tab now.
+    expect(screen.getByRole("button", { name: "Move beach.mp4 down" })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Make video" }));
+    expect(posted(fetchMock, "/api/video")[0]).toMatchObject({
+      pieces: [
+        { clip: CLIP.id, start: 2.4, end: 12.4, speed: 2 },
+        whole(SUNSET),
+        { clip: CLIP.id, start: 0, end: 1, speed: 0.5 },
+      ],
+      transitions: ["fade", "fade"],
+    });
+  });
+
+  it("moves and removes pieces, and goes back to whole clips", async () => {
+    const { fetchMock } = fakeBackend([CLIP, SUNSET]);
+    render(<UploadPanel />);
+    await openTab("Pieces");
+    await userEvent.click(screen.getByRole("button", { name: "Move piece 2 up" }));
+    expect(screen.getByText("1. sunset.png")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Remove piece 2" }));
+    expect(screen.queryByText(/beach\.mp4$/, { selector: ".piece-name" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove piece 1" })).toBeDisabled(); // the last one stays
+
+    await userEvent.click(screen.getByRole("button", { name: "Use whole clips" }));
+    expect(screen.getByText("1. beach.mp4")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move beach.mp4 down" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Make video" }));
+    expect(posted(fetchMock, "/api/video")[0].pieces).toEqual([whole(CLIP), whole(SUNSET)]);
+  });
+
+  it("explains a time that isn't a number; empty times mean the clip's start and end", () => {
+    const row = { key: "x", clip: CLIP.id, from: "", to: "", speed: 2 };
+    expect(toPieces([row], [CLIP])).toEqual([{ clip: CLIP.id, start: 0, end: 12.4, speed: 2 }]);
+    const bad = { ...row, to: "1e999" };
+    expect(() => toPieces([row, bad], [CLIP])).toThrow("Piece 2: times must be seconds");
+    expect(usablePieces([row, bad, { ...row, from: "5", to: "4" }], [CLIP])).toHaveLength(1);
+    // A picture is never sped up.
+    expect(toPieces([{ ...row, clip: SUNSET.id }], [SUNSET])[0].speed).toBe(1);
+  });
+
+  it("shows when a piece makes no sense (end before start)", async () => {
+    fakeBackend([CLIP]);
+    render(<UploadPanel />);
+    await openTab("Pieces");
+    const to = screen.getByLabelText("Piece 1 ends at (seconds in the clip)");
+    await userEvent.clear(to);
+    await userEvent.type(to, "0");
+    expect(screen.getByLabelText("Piece 1 lasts")).toHaveTextContent("–");
+  });
+
+  it("drops the pieces of a deleted clip", async () => {
+    fakeBackend([CLIP, SUNSET]);
+    render(<UploadPanel />);
+    await openTab("Pieces");
+    await userEvent.click(screen.getByRole("button", { name: "Move piece 2 up" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete beach.mp4" }));
+    await waitFor(() => expect(screen.queryByText("2. beach.mp4")).toBeNull());
+    expect(screen.getByText("1. sunset.png")).toBeInTheDocument();
+  });
+
+  it("the chat cuts: its pieces are shown and the video is made from them", async () => {
+    const { fetchMock } = fakeBackend([CLIP, SUNSET], {
+      chat: [
+        chatReply({
+          reply: "Cut the first 2 seconds and slowed the end. Making it now.",
+          edit: {
+            clip_order: null, transition: null, texts: null, music: null,
+            remove_music: false, caption_style: null,
+            pieces: [
+              { clip: CLIP.id, start: 2, end: 12.4, speed: 1 },
+              { clip: CLIP.id, start: 10, end: 12.4, speed: 0.5 },
+            ],
+          },
+          action: "make_video",
+        }),
+        chatReply({
+          edit: {
+            clip_order: null, transition: null, texts: null, music: null,
+            remove_music: false, caption_style: null, pieces: [],
+          },
+          action: "none",
+        }),
+      ],
+    });
+    await renderPage();
+    await say("cut the first 2 seconds and end in slow motion");
+    await waitFor(() => expect(posted(fetchMock, "/api/video")).toHaveLength(1));
+    expect(posted(fetchMock, "/api/video")[0].pieces).toEqual([
+      { clip: CLIP.id, start: 2, end: 12.4, speed: 1 },
+      { clip: CLIP.id, start: 10, end: 12.4, speed: 0.5 },
+    ]);
+    await openTab("Pieces");
+    expect(screen.getByLabelText("Piece 2 starts at (seconds in the clip)")).toHaveValue(10);
+    expect(screen.getByLabelText("Speed of piece 2")).toHaveValue("0.5");
+
+    // The chat is told about the cut, and can go back to whole clips ([]).
+    await say("use the whole clips again");
+    await waitFor(() => expect(posted(fetchMock, "/api/chat")).toHaveLength(2));
+    expect(posted(fetchMock, "/api/chat")[1].current.pieces).toEqual([
+      { clip: CLIP.id, start: 2, end: 12.4, speed: 1 },
+      { clip: CLIP.id, start: 10, end: 12.4, speed: 0.5 },
+    ]);
+    expect(await screen.findByText("2. sunset.png")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use whole clips" })).toBeNull();
+  });
+
+  it("captions found before a cut are set aside until the words are found again", async () => {
+    const found: CaptionJobAnswer = {
+      state: "done", progress: 1, message: null, language: "en",
+      captions: [{ text: "Hello everyone.", start: 0, end: 1.4 }],
+      clips: [CLIP.id], pieces: [whole(CLIP)], transitions: [],
+    };
+    fakeBackend([CLIP], { captionJobs: [CAPTIONS_IDLE, found] });
+    render(<UploadPanel />);
+    await openTab("Captions");
+    await userEvent.click(await screen.findByRole("button", { name: "Find the words" }));
+    await screen.findByLabelText("Caption 1", {}, { timeout: 3000 });
+    await openTab("Pieces");
+    const from = screen.getByLabelText("Piece 1 starts at (seconds in the clip)");
+    await userEvent.clear(from);
+    await userEvent.type(from, "3");
+    expect(screen.getByRole("alert")).toHaveTextContent("Captions will be left out");
+  });
+});
+
+describe("cut clips: review fixes", () => {
+  const ODD: UploadedFile = { ...CLIP, id: "999999999999", name: "odd.mp4", seconds: 12.345678 };
+
+  it("captions found after a chat cut still fit, even when the clip's length isn't round", async () => {
+    const cut = [{ clip: ODD.id, start: 3, end: 12.345678, speed: 1 }];
+    const found: CaptionJobAnswer = {
+      state: "done", progress: 1, message: null, language: "en",
+      captions: [{ text: "Hello everyone.", start: 0, end: 1.4 }],
+      clips: [ODD.id], pieces: cut, transitions: [], // as the backend gives them back
+    };
+    fakeBackend([ODD], {
+      chat: [chatReply({
+        edit: {
+          clip_order: null, transition: null, texts: null, music: null,
+          remove_music: false, caption_style: null, pieces: cut,
+        },
+        action: "find_captions",
+      })],
+      captionJobs: [CAPTIONS_IDLE, found],
+    });
+    render(<MainScreen keyHint="…abcd" onChangeKey={() => {}} />);
+    await screen.findByText("odd.mp4");
+    await userEvent.type(screen.getByLabelText("Message"), "cut the first 3 seconds and add captions");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByLabelText("Caption 1", {}, { timeout: 4000 })).toHaveValue("Hello everyone.");
+    expect(screen.queryByText(/Your clips changed/)).toBeNull();
+  });
+
+  it("the strip above the files shows the cut video's length", async () => {
+    fakeBackend([CLIP]);
+    render(<UploadPanel />);
+    await openTab("Pieces");
+    const from = screen.getByLabelText("Piece 1 starts at (seconds in the clip)");
+    await userEvent.clear(from);
+    await userEvent.type(from, "4");
+    expect(screen.getByText(/of 1:30 used/)).toHaveTextContent("Cut video 0:08 · 0:12 of 1:30 used");
+    await userEvent.click(screen.getByRole("button", { name: "Use whole clips" }));
+    expect(screen.getByText(/of 1:30 used/)).toHaveTextContent(/^0:12 of 1:30 used$/);
+  });
+
+  it("tells the chat when the user goes back to whole clips", async () => {
+    const { fetchMock } = fakeBackend([CLIP], { chat: [chatReply(), chatReply()] });
+    render(<MainScreen keyHint="…abcd" onChangeKey={() => {}} />);
+    await screen.findByText("beach.mp4");
+    await openTab("Pieces");
+    await userEvent.click(screen.getByRole("button", { name: "+ Add piece" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove piece 2" }));
+    // The cut now looks just like the whole clip; going back must still be told.
+    await userEvent.click(screen.getByRole("button", { name: "Use whole clips" }));
+    await userEvent.type(screen.getByLabelText("Message"), "hi");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.filter(([url]) => url === "/api/chat")).toHaveLength(1)
+    );
+    const [, init] = fetchMock.mock.calls.find(([url]) => url === "/api/chat")!;
+    expect(JSON.parse((init as RequestInit).body as string).current.pieces).toBeNull();
+  });
+});
+
+describe("the app was updated while the page was open", () => {
+  it("asks to reload when the backend's version changes, not before", async () => {
+    forgetAppVersion();
+    fakeBackend([CLIP], { chat: [chatReply()] });
+    const pretend = globalThis.fetch;
+    let version = "build-1";
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const response = await pretend(url, init);
+      response.headers.set("X-App-Version", version);
+      return response;
+    });
+    render(<MainScreen keyHint="…abcd" onChangeKey={() => {}} />);
+    await screen.findByText("beach.mp4");
+    expect(screen.queryByText(/The app was updated/)).toBeNull();
+
+    version = "build-2"; // the app was updated and restarted
+    await userEvent.type(screen.getByLabelText("Message"), "hi");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/The app was updated. Please reload this page/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+    forgetAppVersion();
   });
 });

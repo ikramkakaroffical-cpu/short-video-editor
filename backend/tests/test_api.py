@@ -168,3 +168,28 @@ def test_clear_message_when_page_not_built(make_client, tmp_path):
         response = c.get("/")
     assert response.status_code == 200
     assert "not been built" in response.text
+
+
+
+# ----- The page's version (so an open page can tell the app was updated) -----
+
+
+def test_every_answer_says_which_build_of_the_page_belongs_to_it(tmp_path):
+    from app.main import app_version
+    from tests.conftest import make_test_app
+    page = tmp_path / "page"
+    chunks = page / "_next" / "static" / "chunks"
+    chunks.mkdir(parents=True)
+    (chunks / "main-1a2b.js").write_text("code")
+    (page / "index.html").write_text("<html>build id abc</html>")
+    first = app_version(page)
+    with make_test_app(tmp_path, frontend_dir=page) as client:
+        assert client.get("/api/status").headers["X-App-Version"] == first
+        assert client.get("/api/uploads").headers["X-App-Version"] == first
+    # Rebuilt from the same code: only the build id in index.html changes.
+    (page / "index.html").write_text("<html>build id xyz</html>")
+    assert app_version(page) == first
+    # New code: new file names.
+    (chunks / "main-1a2b.js").rename(chunks / "main-9f8e.js")
+    assert app_version(page) != first
+    assert app_version(tmp_path / "missing") == "dev"

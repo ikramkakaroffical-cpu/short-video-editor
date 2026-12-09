@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from app import captions
 from app.captions import Caption, group_words
 from app.jobs import JobRunner
+from app.pieces import Piece
 from app.render import Clip, render_audio
 
 logger = logging.getLogger("uvicorn.error")
@@ -42,9 +43,10 @@ class CaptionJob(BaseModel):
     message: str | None = None  # shown to the user (download note, no speech, failure)
     language: str | None = None  # language code heard, e.g. "en"
     captions: list[Caption] = []
-    # The clips and transitions these captions were found for, so the page can
-    # tell when they no longer match (even after a page refresh).
-    clips: list[str] = []
+    # The pieces of clips and transitions these captions were found for, so the
+    # page can tell when they no longer match (even after a page refresh).
+    clips: list[str] = []  # each piece's clip id, in order
+    pieces: list[Piece] = []
     transitions: list[str] = []
 
 
@@ -55,9 +57,13 @@ class CaptionFinder(JobRunner):
         super().__init__(CaptionJob())
         self._listen = listener or captions.listen
 
-    def start(self, clip_ids: list[str], clips: list[Clip], transitions: list[str]) -> bool:
-        """Start finding captions. Returns False if already busy."""
-        first = CaptionJob(state="preparing", clips=clip_ids, transitions=transitions)
+    def start(self, pieces: list[Piece], clips: list[Clip], transitions: list[str]) -> bool:
+        """Start finding captions for the checked `pieces` (`clips`: what to join).
+        Returns False if already busy."""
+        first = CaptionJob(
+            state="preparing", clips=[p.clip for p in pieces], pieces=pieces,
+            transitions=transitions,
+        )
         return self._begin(first, self._find, clips, transitions)
 
     # --- helpers ---

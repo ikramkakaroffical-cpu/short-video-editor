@@ -2,16 +2,21 @@
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
+  DEFAULT_MAX_PIECES,
+  DEFAULT_SPEEDS,
   clipsKey,
   findCaptions,
   getCaptionJob,
   getVideoJob,
   isListening,
+  pieceSeconds,
   startVideo,
+  wholePieces,
   type CaptionJob,
   type ChatOrder,
   type ChatSettings,
   type ClipPlan,
+  type Piece,
   type TextItem,
   type UploadList,
   type UploadedFile,
@@ -21,13 +26,17 @@ import { formatDuration, videoSeconds } from "@/lib/format";
 import { usePolling } from "@/lib/usePolling";
 import CaptionsEditor, { toCaptionRows, type CaptionRow } from "./CaptionsEditor";
 import MusicPicker from "./MusicPicker";
+import PiecesEditor, {
+  newPieceRow, pieceRowsFrom, toPieces, usablePieces, wholeRows, type PieceRow,
+} from "./PiecesEditor";
 import TextItemsEditor, { newTextRow, toTextItems, type TextRow } from "./TextItemsEditor";
 import VideoPlayer from "./VideoPlayer";
 
-// The video settings in tabs (text, captions, music, transition) and a bar that
-// always shows the video's length and the Make video button. Joins the clips
-// and pictures in list order. The chat fills in the same settings (order), and
-// is told what they are now (onSettingsChange).
+// The video settings in tabs (text, captions, music, transition, pieces) and a
+// bar that always shows the video's length and the Make video button. Joins the
+// pieces of clips in order (without any cut: each whole clip, in list order).
+// The chat fills in the same settings (order), and is told what they are now
+// (onSettingsChange).
 
 // Friendly names for the styles the backend offers: in the menu, and short on
 // the tab (keep in step with TRANSITIONS in backend/app/render.py; a new one
@@ -45,6 +54,7 @@ const TABS = [
   { id: "captions", name: "Captions" },
   { id: "music", name: "Music" },
   { id: "transition", name: "Transition" },
+  { id: "pieces", name: "Pieces" },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
@@ -57,10 +67,14 @@ type Props = {
   onBusyChange: (busy: boolean) => void;
   order?: ChatOrder | null; // the chat's latest order, already in the new clip order
   onSettingsChange?: (settings: ChatSettings) => void;
+  // The pieces the video uses now, whether they were cut, and the video's length
+  // (for the timeline).
+  onPiecesChange?: (pieces: Piece[], cut: boolean, seconds: number) => void;
 };
 
-// The settings a video is made from (besides the clips and captions).
+// The settings a video is made from (besides the captions).
 type Choice = {
+  pieceRows: PieceRow[] | null; // null: whole clips, in list order
   transition: string;
   textRows: TextRow[];
   songId: string;
@@ -90,9 +104,10 @@ function textsForChat(rows: TextRow[]): TextItem[] {
 }
 
 export default function MakeVideoBar({
-  clips, settings, onBusyChange, order = null, onSettingsChange,
+  clips, settings, onBusyChange, order = null, onSettingsChange, onPiecesChange,
 }: Props) {
   const [tab, setTab] = useState<Tab>("text");
+  const [pieceRows, setPieceRows] = useState<PieceRow[] | null>(null); // null: not cut
   const [transition, setTransition] = useState("fade");
   const [textRows, setTextRows] = useState<TextRow[]>([]);
   const [job, setJob] = useState<VideoJob | null>(null);
@@ -112,10 +127,16 @@ export default function MakeVideoBar({
   const running = job?.state === "running";
   const finished = job?.state === "done" ? job.video : null; // the newest video's name
   const listening = isListening(captionJob);
-  const planWith = (style: string): ClipPlan => ({
-    clips: clips.map((c) => c.id),
-    transitions: Array(Math.max(0, clips.length - 1)).fill(style),
+  const joined = (pieces: Piece[], style: string): ClipPlan => ({
+    pieces,
+    transitions: Array(Math.max(0, pieces.length - 1)).fill(style),
   });
+  // The plan as it is on screen (a piece with a half-typed time is left out)...
+  const planWith = (style: string, rows = pieceRows): ClipPlan =>
+    joined(rows ? usablePieces(rows, clips) : wholePieces(clips), style);
+  // ...and the plan a video is made from: a wrong time is an error for the user.
+  const exactPlan = (style: string, rows = pieceRows): ClipPlan =>
+    joined(rows ? toPieces(rows, clips) : wholePieces(clips), style);
   const plan = planWith(transition);
   // Captions only fit the clips and transitions they were found for.
   const captionsFit = (clipPlan: ClipPlan) =>
@@ -124,10 +145,35 @@ export default function MakeVideoBar({
   const captionsReady = captionRows.length > 0 && !captionsStale;
   // Shown in whole seconds cut down (19.6 s -> 0:19), the way video players show it.
   const length = videoSeconds(
-    clips.map((c) => c.seconds),
+    plan.pieces.map(pieceSeconds),
     transition,
     settings.transition_seconds
   );
+
+  // When a clip is deleted its pieces go; a new clip is added as a whole piece.
+  const clipIds = clips.map((c) => c.id).join(",");
+  const knownClips = useRef(clips.map((c) => c.id));
+  useEffect(() => {
+    const before = knownClips.current;
+    knownClips.current = clips.map((c) => c.id);
+    setPieceRows((rows) => {
+      if (!rows) return rows;
+      const kept = rows.filter((row) => clips.some((c) => c.id === row.clip));
+      const added = clips.filter((c) => !before.includes(c.id)).map(newPieceRow);
+      const next = [...kept, ...added];
+      return next.length ? next : null;
+    });
+    // Runs when the clips themselves change, not on every new list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clipIds]);
+
+  // Tell the file list which pieces the video uses (for the timeline).
+  const pieceKey = clipsKey(plan);
+  useEffect(() => {
+    onPiecesChange?.(plan.pieces, pieceRows !== null, length);
+    // pieceKey stands for plan.pieces.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pieceKey, pieceRows !== null, length, onPiecesChange]);
 
   // After a page refresh, pick up work still in progress, and the newest
   // finished video (offered with Watch video, not opened by itself).
@@ -159,10 +205,10 @@ export default function MakeVideoBar({
   usePolling(running, getVideoJob, onVideoAnswer, setError);
   usePolling(listening, getCaptionJob, onCaptionAnswer, setError);
 
-  async function findWords(clipPlan = plan) {
+  async function findWords(rows = pieceRows, style = transition) {
     setError(null);
     try {
-      const started = await findCaptions(clipPlan);
+      const started = await findCaptions(exactPlan(style, rows));
       setCaptionRows([]); // only now: a refused search keeps the user's corrections
       setCaptionJob(started);
     } catch (e) {
@@ -172,11 +218,13 @@ export default function MakeVideoBar({
 
   // Uses the settings on screen, or the ones the chat just chose (they are not
   // on screen until the next render).
-  async function make(choice: Choice = { transition, textRows, songId, musicLevel, captionStyle }) {
+  async function make(
+    choice: Choice = { pieceRows, transition, textRows, songId, musicLevel, captionStyle }
+  ) {
     setError(null);
     setPlayerOpen(false); // a new video replaces the one shown
     try {
-      const clipPlan = planWith(choice.transition);
+      const clipPlan = exactPlan(choice.transition, choice.pieceRows);
       const captions =
         captionRows.length && captionsFit(clipPlan)
           ? {
@@ -195,12 +243,16 @@ export default function MakeVideoBar({
   useEffect(() => {
     onSettingsChange?.({
       transition,
+      pieces: pieceRows ? usablePieces(pieceRows, clips) : null,
       texts: textsForChat(textRows),
       music: songId ? { id: songId, volume: musicLevel } : null,
       caption_style: captionStyle,
       captions_ready: captionsReady,
     });
-  }, [transition, textRows, songId, musicLevel, captionStyle, captionsReady, onSettingsChange]);
+    // pieceKey stands for the pieces.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pieceKey, pieceRows !== null, transition, textRows, songId, musicLevel, captionStyle,
+    captionsReady, onSettingsChange]);
 
   // An order from the chat, followed once: show its settings, then make the
   // video or find the words with them.
@@ -209,7 +261,10 @@ export default function MakeVideoBar({
     if (!order || order.id === followedOrder.current) return;
     followedOrder.current = order.id;
     const edit = order.edit;
+    // Pieces from the chat ([] means whole clips again); otherwise keep the cut.
+    const chosenPieces = edit?.pieces;
     const choice: Choice = {
+      pieceRows: chosenPieces ? (chosenPieces.length ? pieceRowsFrom(chosenPieces) : null) : pieceRows,
       transition: edit?.transition ?? transition,
       textRows: edit?.texts ? textRowsFrom(edit.texts) : textRows,
       songId: edit?.remove_music ? "" : (edit?.music?.id ?? songId),
@@ -217,6 +272,7 @@ export default function MakeVideoBar({
       captionStyle: edit?.caption_style ?? captionStyle,
     };
     const follow = async () => {
+      setPieceRows(choice.pieceRows);
       setTransition(choice.transition);
       setTextRows(choice.textRows);
       setChosenSong(choice.songId);
@@ -224,7 +280,7 @@ export default function MakeVideoBar({
       setCaptionStyle(choice.captionStyle);
       if (order.action === "find_captions") {
         setTab("captions"); // so the user sees the words appear and can check them
-        await findWords(planWith(choice.transition));
+        await findWords(choice.pieceRows, choice.transition);
       } else if (order.action === "make_video") {
         await make(choice);
       }
@@ -245,6 +301,7 @@ export default function MakeVideoBar({
 
   // A small hint on each tab showing what is set there ("!" needs attention).
   const hints: Record<Tab, string | null> = {
+    pieces: pieceRows ? String(pieceRows.length) : null,
     text: textRows.length ? String(textRows.length) : null,
     captions: listening
       ? "…"
@@ -299,6 +356,18 @@ export default function MakeVideoBar({
 
       {/* One panel for all tabs: it shows the open tab's settings. */}
       <div className="tab-panel" role="tabpanel" id="settings-panel" aria-labelledby={`tab-${tab}`}>
+        {tab === "pieces" && (
+          <PiecesEditor
+            rows={pieceRows ?? wholeRows(clips)}
+            cut={pieceRows !== null}
+            clips={clips}
+            onChange={setPieceRows}
+            onWholeClips={() => setPieceRows(null)}
+            speeds={settings.speeds ?? DEFAULT_SPEEDS}
+            maxPieces={settings.max_pieces ?? DEFAULT_MAX_PIECES}
+            disabled={running}
+          />
+        )}
         {tab === "text" && (
           <TextItemsEditor
             rows={textRows}

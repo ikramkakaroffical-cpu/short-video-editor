@@ -16,7 +16,7 @@ from app import captions
 from app.caption_job import DOWNLOAD_FAILED_MESSAGE, DOWNLOADING_MESSAGE
 from app.chat import ChatError
 from app.clip_summary import (
-    FAILED_MESSAGE, ClipSummary, Listener, Summarizer, ask_claude_to_summarize,
+    FAILED_MESSAGE, PICTURES_VERSION, ClipSummary, Listener, Summarizer, ask_claude_to_summarize,
     finished_summary, sound_for_listening, speech_lines, take_frames,
 )
 from app.key_store import KeyStore
@@ -62,10 +62,19 @@ class ClipWatcher:
 
     def resume(self) -> None:
         """Look at every clip and picture that has no summary yet (e.g. uploaded
-        before the app was closed, or before this app could look at clips)."""
+        before the app was closed, or before this app could look at clips), or
+        one made with fewer pictures than the app takes now (PICTURES_VERSION)."""
         for upload in self._store.list():
-            if upload.kind != "music" and self.summary(upload.id) is None:  # none, or damaged
+            if upload.kind == "music":
+                continue
+            summary = self.summary(upload.id)  # None: none yet, or damaged
+            if summary is None:
                 self.add(upload.id)
+            elif summary.pictures_version < PICTURES_VERSION:
+                # Made with fewer pictures: look again. A picture upload is always
+                # one picture, so a finished one is kept.
+                if not (upload.kind == "picture" and summary.state == "done"):
+                    self.add(upload.id)
 
     def forget(self, upload_id: str) -> None:
         """Don't look at this upload (it is being deleted)."""
@@ -151,6 +160,13 @@ class ClipWatcher:
         except Exception:
             logger.exception("Looking at a clip failed")
             summary = ClipSummary(state="failed", message=TRY_AGAIN_MESSAGE)
+        if summary.state == "failed":
+            older = self.summary(upload_id)
+            if older is not None and older.state == "done":
+                # Looking again (with more pictures) failed, e.g. offline or no key:
+                # keep the summary the chat already has; it is tried again next start.
+                return
+        summary.pictures_version = PICTURES_VERSION  # failures too: Try again remakes them
         with self.reading:  # saved only if the upload wasn't deleted meanwhile
             try:
                 self._store.save_summary(upload_id, summary.model_dump_json())
@@ -158,7 +174,8 @@ class ClipWatcher:
                 # Rare (e.g. the disk is full). Save a short failure instead, so
                 # the page offers Try again rather than showing nothing.
                 logger.exception("Saving what the chat saw in a clip failed")
-                failed = ClipSummary(state="failed", message=TRY_AGAIN_MESSAGE)
+                failed = ClipSummary(state="failed", message=TRY_AGAIN_MESSAGE,
+                                     pictures_version=PICTURES_VERSION)
                 try:
                     self._store.save_summary(upload_id, failed.model_dump_json())
                 except OSError:

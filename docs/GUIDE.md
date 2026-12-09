@@ -8,6 +8,7 @@ This guide explains everything the app can do. To install it and make your first
 - [Uploading your files](#uploading-your-files)
 - [Using the chat](#using-the-chat)
 - [The chat sees your clips](#the-chat-sees-your-clips)
+- [Cutting clips](#cutting-clips)
 - [Making a video](#making-a-video)
 - [If something goes wrong](#if-something-goes-wrong)
 - [Credits](#credits)
@@ -47,6 +48,7 @@ Uploaded files are kept in `data/uploads/` and stay there when you stop and rest
 Type what you want in normal words in the **Chat** on the left, then press **Send** (or Enter; Shift+Enter starts a new line). For example:
 
 - "Put the sunset picture first, use a dissolve, add the title 'Summer trip' at the top, and make the video."
+- "Cut the first 3 seconds of the beach clip." or "Make it 30 seconds." (see [Cutting clips](#cutting-clips))
 - "Add quiet music and make it."
 - "Remove all the text."
 - "Add captions in the bold style."
@@ -55,13 +57,13 @@ Type what you want in normal words in the **Chat** on the left, then press **Sen
 What happens:
 
 1. The chat shows short waiting lines (like "Reading your message…"), then Claude's reply: friendly, short and in simple words. It says what it did and what happens next.
-2. The right half changes to match: the clips move into the new order, and the **Text**, **Music**, **Transition** and **Captions** tabs are filled in. You can see everything it chose and change it yourself.
+2. The right half changes to match: the clips move into the new order, and the **Text**, **Music**, **Transition**, **Captions** and **Pieces** tabs are filled in. You can see everything it chose and change it yourself.
 3. Then it makes the video, just as if you had clicked **Make video**.
 
 Good to know:
 
 - **Captions:** asking for captions opens the Captions tab and starts **Find the words**. No video is made yet, so you can check and fix the words first. Then say "make it" or click **Make video**.
-- **Every clip is used.** The chat can change the order, but never leaves a clip out. It uses one transition for all the joins.
+- **Order and cuts.** The chat can change the order and cut clips (see [Cutting clips](#cutting-clips)). It never deletes your files. It uses one transition for all the joins.
 - **Follow-ups work.** The chat knows what is set right now and remembers the conversation, so "make the title shorter" or "use a fade instead" work. Refreshing the page starts a new conversation.
 - If something can't be done (for example a text that is too long), the reply says so in grey underneath, and nothing is changed.
 - The chat uses your Claude API key. Each message is a small request to Anthropic, which uses a little of your Claude credit (well under 1 cent). Your names for files and what the chat saw in your clips (see below) are sent as part of it; your videos and sound are not.
@@ -78,8 +80,8 @@ The chat knows what happens in each clip, not just its name and length. So you c
 
 How it works:
 
-1. When you add a clip or picture, the app looks at it once, in the background (you can keep working). It takes still pictures from the clip, about one every 2 seconds (one for a picture), and finds the words people say, on your PC.
-2. Claude looks at those pictures and words once and writes a short timed summary, for example "0:00-0:03 beach wide shot, 0:04 dog jumps into the water, 0:06 person laughs at the camera". It is saved next to the upload (`data/uploads/<id>.summary.json`), so it is never made twice and chatting stays fast.
+1. When you add a clip or picture, the app looks at it once, in the background (you can keep working). It takes small still pictures from the clip, one every half second (one for a picture; a clip longer than 50 seconds gets 100 pictures spread over it, which is the most Claude takes at once), and finds the words people say, on your PC.
+2. Claude looks at those pictures and words once and writes a short timed summary, for example "0:00-0:03 beach wide shot, 0:04 dog jumps into the water, 0:06 person laughs at the camera". It is saved next to the upload (`data/uploads/<id>.summary.json`), so it is made only once (unless an update takes more pictures) and chatting stays fast.
 3. Every chat message includes these summaries and the words said, with their times.
 
 Under each clip in **Your files** you see how it is going:
@@ -91,17 +93,46 @@ Under each clip in **Your files** you see how it is going:
 
 Good to know:
 
-- **What leaves your PC:** the still pictures (small, about 512 pixels) and the words found on your PC go to Anthropic (Claude). **The sound itself never leaves your PC.** The chat says this under the typing box too.
-- **Cost:** about 2-3 US cents for a full 1 minute 30 seconds of clips, once; a picture is about 0.1 cent. Deleting and adding the same clip again looks at it again.
+- **What leaves your PC:** the still pictures (small, about 384 pixels) and the words found on your PC go to Anthropic (Claude). **The sound itself never leaves your PC.** The chat says this under the typing box too.
+- **Cost:** about 4-5 US cents for a full 1 minute 30 seconds of clips, once; a picture is about 0.1 cent. Deleting and adding the same clip again looks at it again.
 - **Music** is not looked at.
-- It sees a picture every 2 seconds, so very quick moments can be missed. Whole clips are always used: the chat can change their order, not cut them.
-- Clips you added before this feature, or while the app was closed during looking, are looked at the next time the app starts.
+- It sees a picture every half second, so it catches quick actions like a sip or a jump, but something faster than that can still be missed. The times it saw ("0:04 dog jumps") are what it uses to cut clips for you (see [Cutting clips](#cutting-clips)).
+- Clips you added before this feature, or while the app was closed during looking, are looked at the next time the app starts. So are clips looked at by an older version with fewer pictures (one every 2 seconds).
+- **After updating the app**, reload its page in your browser. A page left open from before keeps the old buttons and can't use new features (for example, the chat's cuts would not be applied). If you forget, a blue note at the top says **"The app was updated. Please reload this page"**, with a **Reload** button.
+
+## Cutting clips
+
+Your video doesn't have to use whole clips. It is made of **pieces**: which clip, from when to when inside it, and how fast. Ask the chat, for example:
+
+| You say | What happens |
+|---|---|
+| "Cut the first 3 seconds" / "keep 0:05 to 0:12" | Trim: one piece from 3 seconds (or from 5 to 12) |
+| "Remove the part where I cough at 0:07" | Two pieces of the same clip: before and after the cough |
+| "Start and end with the beach clip" | Split and reuse: pieces of one clip in different places |
+| "Slow motion when the dog jumps" / "speed up the walk" | A speed per piece, from 0.25x (very slow) to 4x (fast) |
+| "Make it 30 seconds" | The chat trims the pieces so the video is about 30 seconds |
+| "Make a 20-second highlight of the best parts" | The chat picks the best moments from what it saw and heard |
+
+The chat uses what it saw and heard in your clips (see [The chat sees your clips](#the-chat-sees-your-clips)), and the times of the words, so nobody is cut off mid-sentence. It changes speed only when you ask for it.
+
+**See and fix the pieces by hand** in the **Pieces** tab (the last tab):
+
+- Each piece shows its clip, **from** and **to** (seconds inside that clip), its **speed**, and how long it lasts in the video. Pictures always show at normal speed, for up to 3 seconds.
+- **▲ ▼** change the order, **✕** removes a piece (the last one can't be removed).
+- Pick a clip and click **+ Add piece** to use (part of) it again.
+- **Use whole clips** goes back to every whole clip, in the file list order.
+- Before anything is cut, the tab shows one whole piece per clip. While the video is cut, the order is set here, so the ▲ ▼ arrows in the file list are turned off. A clip that isn't in any piece stays in your files but isn't in the video.
+- The strip above the file list shows the pieces, and the bottom bar shows the new video length.
+
+Rules: at most 30 pieces, each at least 0.2 seconds long, times inside the clip, and the finished video at most 1 minute 30 seconds (slow motion makes a piece longer).
+
+After a cut, captions found earlier no longer fit: find the words again (the chat can do it: "add captions"). Text times are seconds of the cut video. Music is cut to the new length.
 
 ## Making a video
 
-You can also do everything by hand. The settings for your video are in four tabs below the file list: **Text**, **Captions**, **Music** and **Transition**. A small hint on each tab shows what is set there (for example "2" texts, or "Fade"). The bar at the very bottom shows how long your video will be, next to **Make video**.
+You can also do everything by hand. The settings for your video are in five tabs below the file list: **Text**, **Captions**, **Music**, **Transition** and **Pieces** (see [Cutting clips](#cutting-clips)). A small hint on each tab shows what is set there (for example "2" texts, or "Fade"). The bar at the very bottom shows how long your video will be, next to **Make video**.
 
-1. **Put your clips in order.** Use the ▲ and ▼ arrows next to each clip or picture. The video follows the list from top to bottom. The order is remembered. Music has no arrows: it isn't joined, it plays underneath.
+1. **Put your clips in order.** Use the ▲ and ▼ arrows next to each clip or picture. The video follows the list from top to bottom. The order is remembered. Music has no arrows: it isn't joined, it plays underneath. (Once the video is cut into pieces, the order is set in the **Pieces** tab instead.)
 2. **Pick how one clip changes into the next**, in the **Transition** tab ("Between clips" menu):
 
    | Style | What you see |
@@ -123,7 +154,7 @@ You can also do everything by hand. The settings for your video are in four tabs
      | Clean | White words on a dark bar | Bottom |
      | Highlight | Dark words on a yellow box | Top |
 
-   - Set **from** and **to** in seconds of the finished video. Leave "from" empty to start at the beginning, and "to" empty to show it until the end.
+   - Set **from** and **to** in seconds of the finished video (after any cuts). Leave "from" empty to start at the beginning, and "to" empty to show it until the end.
    - You can add up to 10 texts. Long text wraps onto up to 3 lines, and gets a bit smaller if needed.
    - Emojis can't be shown; they appear as empty boxes.
 4. **Add captions from the voice (optional).** In the **Captions** tab:
@@ -131,7 +162,7 @@ You can also do everything by hand. The settings for your video are in four tabs
    - The app listens to the voices in your clips **on your own computer** and writes the words, a few at a time, in time with the speech. No sound is sent anywhere, and no extra key is needed. It works out the language by itself.
    - **The first time**, it downloads a speech model (about 145 MB) once, so you need internet and a few minutes. It is saved in `data/models/` and kept (with Docker too), so later it starts straight away.
    - Read the list and **fix any wrong word**. Click **Remove** (or empty the box) to leave a line out.
-   - If you change your clips, their order, or the transition after this, the captions no longer fit. The bottom bar warns that they will be left out: click **Find the words** again.
+   - If you change your clips, their order, the pieces, or the transition after this, the captions no longer fit. The bottom bar warns that they will be left out: click **Find the words** again.
    - If it hears no speech or something goes wrong while you are on another tab, the message shows in the bottom bar and the Captions tab gets a red **!**.
 5. **Add music (optional).** Upload a music file (MP3, WAV or M4A), then in the **Music** tab pick it from the menu and choose **Quiet**, **Medium** (the default) or **Loud**.
    - The music plays under your clips' own sound and is always quieter than the voices.
@@ -147,7 +178,7 @@ What you get:
 
 - One tall video in the Shorts shape: 1080 × 1920, ready for TikTok, Reels and YouTube Shorts.
 - Clips of other shapes are fitted inside with black bars, never stretched.
-- Each picture is shown for 3 seconds.
+- Each picture is shown for 3 seconds (or less, if you cut it shorter).
 - Each clip keeps its own sound, with your music (if you chose some) mixed underneath.
 
 Every finished video is also kept in `data/outputs/`, named by date and time, for example `video-20261206-153012.mp4`.
@@ -163,6 +194,11 @@ Every finished video is also kept in `data/outputs/`, named by date and time, fo
 - **"The video couldn't be made"**: try again. If it keeps happening, delete clips one by one to find a damaged one.
 - **"… is too long to fit on the video"**: shorten that text, or split it into two texts with different times.
 - **"… starts after the video ends"** or **"… must end after it starts"**: check the text's from and to seconds.
+- **"Piece 2 ("beach.mp4"): it ends at 12 s, but the clip is only 10 s long"** (and similar): a piece's from or to is outside its clip, the end is before the start, the speed is outside 0.25x-4x, or the piece is shorter than 0.2 seconds. Fix it in the **Pieces** tab.
+- **"Piece 1: times must be seconds, like 2 or 3.5."**: a from or to box has something that isn't a number.
+- **"These pieces would make your video … long. The limit is 1:30."**: cut some pieces, or speed them up (slow motion makes a video longer).
+- **"A video can have at most 30 pieces."**: remove some pieces.
+- **"The app was updated. Please reload this page to use the new version."**: the app was updated and restarted while the page was open. Click **Reload** (or press Ctrl+Shift+R).
 - **Port 8000 is busy** ("already in use"): another program, or an old copy of this app, is using the app's address. Stop that program, or run this app's stop script, then start again.
 
 - **"We couldn't hear any speech in your video"**: the clips have no talking (or it's too quiet), so no captions are added.

@@ -1,5 +1,6 @@
 """The backend: a small API for the page, and the built page itself."""
 
+import hashlib
 import logging
 import re
 import threading
@@ -26,6 +27,10 @@ from app.config import (
 from app.ffmpeg_check import FFMPEG_MISSING_MESSAGE, ffmpeg_available
 from app.key_store import KeyStore, mask_key
 from app.media import ACCEPTED_EXTENSIONS, MediaError, has_audio, kind_for, media_seconds
+from app.pieces import (
+    CLIP_MISSING_MESSAGE, MAX_PIECES, MAX_VIDEO_SECONDS, SPEEDS, Piece,
+    check_pieces, check_video_length, piece_seconds, whole_clips,
+)
 from app.render import (
     DEFAULT_MUSIC_LEVEL, MUSIC_LEVELS, TRANSITION_SECONDS, TRANSITIONS, Clip, Music,
     check_music_level, check_plan,
@@ -71,6 +76,9 @@ class UploadList(BaseModel):
     max_text_items: int
     music_levels: list[str]  # how loud background music can be
     default_music_level: str
+    speeds: list[float] = SPEEDS  # the speeds offered for a piece of a clip
+    max_pieces: int = MAX_PIECES
+    max_video_seconds: float = MAX_VIDEO_SECONDS  # the finished video's longest length
     # While the app looks at a clip: a note for the user (e.g. the speech
     # model is downloading the first time), or None.
     watch_message: str | None = None
@@ -81,9 +89,12 @@ class NewOrder(BaseModel):
 
 
 class ClipPlan(BaseModel):
-    """Clip and picture ids in order, and one transition for each join between two."""
+    """What to join: pieces of clips in order (which part of which clip, and how
+    fast), and one transition for each join between two pieces. Instead of
+    pieces, `clips` may list whole clips and pictures in order."""
 
-    clips: list[str]
+    clips: list[str] = []
+    pieces: list[Piece] | None = None  # used instead of `clips` when given
     transitions: list[str]
 
 
@@ -125,6 +136,8 @@ class ChatEdit(BaseModel):
     """Checked settings for the page to apply. None means "keep it as it is"."""
 
     clip_order: list[str] | None = None  # every clip and picture id, once
+    # The pieces to use, checked, in order. [] means "whole clips again".
+    pieces: list[Piece] | None = None
     transition: str | None = None
     texts: list[TextItem] | None = None
     music: MusicPlan | None = None
@@ -150,7 +163,6 @@ def full_order(asked: list[str] | None, clip_ids: list[str]) -> list[str] | None
 
 BUSY_MESSAGE = "Your video is still being made. Please wait until it is finished."
 LISTENING_MESSAGE = "The app is still finding the words. Please wait until it is finished."
-CLIP_MISSING_MESSAGE = "One of the clips was not found. Please refresh the page and try again."
 MUSIC_MISSING_MESSAGE = (
     "The music file was not found. Please refresh the page and choose the music again."
 )
@@ -170,6 +182,19 @@ def minutes(seconds: float) -> str:
     """90.4 -> '1:30'"""
     whole = int(round(seconds))
     return f"{whole // 60}:{whole % 60:02d}"
+
+
+def app_version(frontend_dir: Path) -> str:
+    """A short fingerprint of the built page, so an open page can tell the app was
+    updated. Made from the names of the page's code files: Next.js names each one
+    after its contents, so they change with new code but not with a rebuild of
+    the same code (index.html holds a random build id, so it can't be used: the
+    local start scripts rebuild the page on every start)."""
+    chunks = frontend_dir / "_next" / "static" / "chunks"
+    names = sorted(p.name for p in chunks.rglob("*") if p.is_file()) if chunks.is_dir() else []
+    if not names:
+        return "dev"  # no built page (e.g. tests, or npm run dev)
+    return hashlib.sha256("\n".join(names).encode()).hexdigest()[:12]
 
 
 def too_big_message() -> str:
@@ -208,6 +233,16 @@ def create_app(
         yield
 
     app = FastAPI(title="Short Video Editor", lifespan=lifespan)
+    version = app_version(frontend_dir)
+
+    @app.middleware("http")
+    async def tell_the_page_the_version(request: Request, call_next):
+        # Every answer says which build of the page belongs to this backend. A page
+        # still open from before an update sees a different one and asks to reload.
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers["X-App-Version"] = version
+        return response
 
     @app.middleware("http")
     async def refuse_huge_uploads(request: Request, call_next):
@@ -371,22 +406,41 @@ def create_app(
             raise HTTPException(400, missing_message)
         return upload, path
 
-    def load_clips(plan: ClipPlan) -> list[Clip]:
-        """Check the plan and look up each clip on disk. Raises HTTPException if it's wrong."""
-        try:
-            check_plan(len(plan.clips), plan.transitions)
-        except ValueError as error:
-            raise HTTPException(400, str(error)) from None
+    def pieces_to_clips(
+        pieces: list[Piece], transitions: list[str], listen: bool = True,
+    ) -> tuple[list[Piece], list[Clip]]:
+        """Check the pieces (and the finished length) and find each clip on disk.
+        Returns the checked pieces and what to join. With listen=False the files
+        are not opened to see whether they have sound. Raises ValueError, or
+        HTTPException(400) if a clip is gone."""
+        check_plan(len(pieces), transitions)
+        found = {u.id: u for u in uploads.list() if u.kind != "music"}
+        checked = check_pieces(pieces, found)
         clips = []
-        for upload_id in plan.clips:
-            upload, path = find_upload(upload_id, {"video", "picture"}, CLIP_MISSING_MESSAGE)
+        sound: dict[str, bool] = {}  # each clip is checked for sound once, however many pieces
+        for piece in checked:
+            upload, path = find_upload(piece.clip, {"video", "picture"}, CLIP_MISSING_MESSAGE)
+            if piece.clip not in sound:
+                sound[piece.clip] = listen and upload.kind == "video" and has_audio(path)
             clips.append(Clip(
                 path=path,
                 kind=upload.kind,
-                seconds=upload.seconds,
-                has_audio=upload.kind == "video" and has_audio(path),
+                seconds=piece_seconds(piece),
+                has_audio=sound[piece.clip],
+                start=piece.start,
+                speed=piece.speed,
             ))
-        return clips
+        check_video_length(total_seconds(clips, transitions))
+        return checked, clips
+
+    def load_clips(plan: ClipPlan) -> tuple[list[Piece], list[Clip]]:
+        """Check the plan and look up each piece's clip on disk. Returns the checked
+        pieces and what to join. Raises HTTPException if it's wrong."""
+        pieces = plan.pieces if plan.pieces is not None else whole_clips(plan.clips)
+        try:
+            return pieces_to_clips(pieces, plan.transitions)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
 
     def load_music(choice: MusicPlan | None) -> Music | None:
         """Check the music choice and find the file. Raises HTTPException if it's wrong."""
@@ -411,7 +465,7 @@ def create_app(
     @app.post("/api/video", status_code=202)
     def make_video(body: MakeVideoRequest) -> VideoJob:
         with job_lock:  # so a file can't be deleted between checking and starting
-            clips = load_clips(body)
+            _, clips = load_clips(body)
             music = load_music(body.music)
             seconds = total_seconds(clips, body.transitions)
             try:
@@ -436,8 +490,8 @@ def create_app(
     @app.post("/api/captions", status_code=202)
     def find_captions(body: ClipPlan) -> CaptionJob:
         with job_lock:  # so a file can't be deleted between checking and starting
-            clips = load_clips(body)
-            if not finder.start(body.clips, clips, body.transitions):
+            pieces, clips = load_clips(body)
+            if not finder.start(pieces, clips, body.transitions):
                 raise HTTPException(409, LISTENING_MESSAGE)
         return finder.status()
 
@@ -461,13 +515,26 @@ def create_app(
         if current.transition not in TRANSITIONS:
             current.transition = "fade"
 
-        def seconds_for(order: list[str], transition: str) -> float:
-            """The video's length from the saved clip lengths (no need to open the files)."""
-            clips = []
-            for upload_id in order:
-                upload, path = find_upload(upload_id, {"video", "picture"}, CLIP_MISSING_MESSAGE)
-                clips.append(Clip(path=path, kind=upload.kind, seconds=upload.seconds, has_audio=False))
-            return total_seconds(clips, [transition] * (len(order) - 1))
+        def check_cut(pieces: list[Piece] | None, order: list[str], transition: str):
+            """Check what the video would use: `pieces`, or (None) whole clips in
+            `order`. Returns (checked pieces, video length), from the saved clip
+            lengths (the files are not opened). Raises ValueError or HTTPException."""
+            used = pieces or whole_clips(order)
+            if not used:
+                return [], 0.0
+            transitions = [transition] * (len(used) - 1)
+            checked, clips = pieces_to_clips(used, transitions, listen=False)
+            return checked, total_seconds(clips, transitions)
+
+        # The page's pieces, if they still fit (a clip may have been deleted since).
+        try:
+            current_seconds = check_cut(current.pieces, clip_ids, current.transition)[1]
+        except (ValueError, HTTPException):
+            current.pieces = None
+            try:
+                current_seconds = check_cut(None, clip_ids, current.transition)[1]
+            except (ValueError, HTTPException):  # e.g. a clip's file vanished
+                current_seconds = 0.0
 
         history = body.messages[-MAX_HISTORY:]
         while history[0].role != "user":  # Claude's conversation must start with the user
@@ -478,9 +545,7 @@ def create_app(
                 summary = watcher.summary(f.id) if f.kind != "music" else None
                 if summary and summary.state == "done":
                     seen[f.id] = describe(summary, f.kind)
-            system = build_system_prompt(
-                files, current, seconds_for(clip_ids, current.transition), seen
-            )
+            system = build_system_prompt(files, current, current_seconds, seen)
             answer = planner(key, system, history)
         except ChatError as error:
             raise HTTPException(error.status_code, str(error)) from None
@@ -493,7 +558,7 @@ def create_app(
         # While a video is being made or the words are being found, change
         # nothing: the screen must keep matching the work in progress.
         wants_change = action != "none" or answer != answer.model_copy(
-            update=dict(clip_order=None, transition=None, texts=None, music=None,
+            update=dict(clip_order=None, pieces=None, transition=None, texts=None, music=None,
                         remove_music=False, caption_style=None)
         )
         if wants_change and (maker.is_running() or finder.is_running()):
@@ -503,6 +568,9 @@ def create_app(
         # Check the settings with the same rules as Make video.
         order = full_order(answer.clip_order, clip_ids)
         transition = answer.transition or current.transition
+        cut = current.pieces  # None = whole clips
+        if answer.pieces is not None:  # [] = whole clips again
+            cut = [Piece(**p.model_dump()) for p in answer.pieces] or None
         try:
             edit = ChatEdit(
                 clip_order=order,
@@ -510,12 +578,17 @@ def create_app(
                 remove_music=answer.remove_music,
                 caption_style=answer.caption_style,
             )
+            # Every piece is checked, and the finished length too.
+            checked, seconds = check_cut(cut, order or clip_ids, transition)
+            if answer.pieces is not None:
+                edit.pieces = checked if cut else []
             if answer.texts is not None:
                 items = [TextItem(**t.model_dump()) for t in answer.texts]
-                edit.texts = check_texts(items, seconds_for(order or clip_ids, transition)) if items else []
-            elif current.texts and (order or transition != current.transition):
-                # A new order or transition can change the length: the texts kept must still fit.
-                check_texts(current.texts, seconds_for(order or clip_ids, transition))
+                edit.texts = check_texts(items, seconds) if items else []
+            elif current.texts and (order or transition != current.transition
+                                    or answer.pieces is not None):
+                # A new order, transition or cut can change the length: the texts kept must still fit.
+                check_texts(current.texts, seconds)
             if answer.music is not None:
                 edit.music = MusicPlan(id=answer.music.id, volume=answer.music.volume)
                 load_music(edit.music)

@@ -1,10 +1,11 @@
 """Joins clips and pictures into one tall Shorts video with FFmpeg.
 
-The input is an edit plan: the clips in order, and one transition for each
-join between two clips. (The chat will fill in the same plan in a later step.)
-Everything happens in a single FFmpeg run:
-  1. each clip is fitted inside 1080x1920 (scaled and padded with black, never
-     stretched), set to 30 fps, and cut to its measured length;
+The input is an edit plan: the pieces of clips in order (which part of which
+clip, and how fast; see pieces.py), and one transition for each join between
+two pieces. Everything happens in a single FFmpeg run:
+  1. each piece is read from its start time, sped up or slowed down, fitted
+     inside 1080x1920 (scaled and padded with black, never stretched), set to
+     30 fps, and cut to its length;
   2. pictures become still clips of PICTURE_SECONDS;
   3. clips without sound get silence, so sound and picture stay in step;
   4. neighbouring clips are joined with an xfade transition (sound is blended
@@ -49,10 +50,19 @@ class RenderError(Exception):
 
 @dataclass
 class Clip:
+    """One piece of a clip or picture, ready to be joined."""
+
     path: Path
     kind: str  # "video" or "picture"
     seconds: float  # how long it lasts in the finished video
     has_audio: bool
+    start: float = 0.0  # where the piece starts inside the clip (seconds)
+    speed: float = 1.0  # 0.5 = slow motion, 2 = twice as fast (pictures: always 1)
+
+    @property
+    def source_seconds(self) -> float:
+        """How much of the clip itself the piece uses."""
+        return self.seconds * self.speed
 
 
 @dataclass
@@ -97,15 +107,37 @@ def _inputs(clips: list[Clip]) -> list[str]:
         if clip.kind == "picture":
             # Repeat the one picture frame for the whole clip length.
             args += ["-loop", "1", "-framerate", str(FPS), "-t", f"{clip.seconds:.3f}"]
+        else:
+            # Read only the piece: from its start, for as much of the clip as it uses.
+            # (Each piece is its own input, even when two come from the same clip.)
+            args += ["-ss", f"{clip.start:.3f}", "-t", f"{clip.source_seconds:.3f}"]
         args += ["-i", str(clip.path)]
     return args
+
+
+def _tempo(speed: float) -> str:
+    """atempo filters that change the sound's speed without changing its pitch.
+    One atempo only goes from 0.5x to 2x everywhere, so bigger changes use several
+    (0.25x = 0.5x twice, 4x = 2x twice)."""
+    steps = []
+    while speed > 2:
+        steps.append(2.0)
+        speed /= 2
+    while speed < 0.5:
+        steps.append(0.5)
+        speed /= 0.5
+    steps.append(speed)
+    return ",".join(f"atempo={step:.6g}" for step in steps)
 
 
 def _prepare(i: int, clip: Clip) -> list[str]:
     """Filters that turn input i into a standard video [v{i}] and sound [a{i}]."""
     seconds = f"{clip.seconds:.3f}"
+    # Start the piece's clock at 0; a speed other than 1 stretches or squeezes it.
+    clock = "setpts=PTS-STARTPTS" if clip.speed == 1 else f"setpts=(PTS-STARTPTS)/{clip.speed:.6g}"
+    tempo = "" if clip.speed == 1 else f"{_tempo(clip.speed)},"
     video = (
-        f"[{i}:v]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
+        f"[{i}:v]{clock},scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
         f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,"
         f"fps={FPS},format=yuv420p,"
         # If the picture track ends early, hold the last frame; then cut to length.
@@ -114,7 +146,8 @@ def _prepare(i: int, clip: Clip) -> list[str]:
     )
     if clip.has_audio:
         audio = (
-            f"[{i}:a]aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo,"
+            f"[{i}:a]asetpts=PTS-STARTPTS,{tempo}"
+            f"aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo,"
             f"apad,atrim=duration={seconds},asetpts=PTS-STARTPTS[a{i}]"
         )
     else:
