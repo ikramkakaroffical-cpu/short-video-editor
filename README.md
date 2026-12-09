@@ -3,6 +3,7 @@
 Make TikToks, Reels and YouTube Shorts by chatting with AI. Drop in your clips, pictures and music, say what you want in normal words, and get one finished tall video back.
 
 - Joins your clips with transitions (fade, dissolve, slide, wipe)
+- Cuts clips any way you like: trim the start or end, remove a part in the middle, reuse a part, slow motion or fast, "make it 30 seconds", "a 20-second highlight of the best parts"
 - Adds text in three ready styles, and captions made from the voice
 - Adds background music that dips while people talk
 - A friendly chat (Claude) that does the editing for you, and knows what's in your clips ("what's in my clips?", "put the clip where the dog jumps first")
@@ -125,8 +126,8 @@ The same for both ways, once the app is open at http://localhost:8000:
 1. **Add your key.** Paste your Claude API key and click **Save key**. The app checks it (free) and saves it on your PC, so you're asked only once.
 2. **Add your files.** Drag clips, pictures or music onto the right half of the page (or click **Choose files**). Clips and pictures can be up to 1 minute 30 seconds together. The chat looks at each new clip once (it takes a few seconds; the first time a little longer, while a speech model downloads), then shows "Seen: …" under it.
 3. **Make it.** Either:
-   - **Ask the chat** on the left, for example: *"Put the beach clip first, use a fade, add the title 'Summer trip' and make the video."* It fills in the settings and makes the video for you, or
-   - set things yourself in the tabs (**Text**, **Captions**, **Music**, **Transition**) and click **Make video**.
+   - **Ask the chat** on the left, for example: *"Put the beach clip first, cut its first 3 seconds, use a fade, add the title 'Summer trip' and make the video."* It fills in the settings and makes the video for you, or
+   - set things yourself in the tabs (**Text**, **Captions**, **Music**, **Transition**, **Pieces**) and click **Make video**. **Pieces** shows which part of each clip is used and how fast, so you can fix any cut by hand.
 4. **Watch and save.** When it's ready, a player opens. Press play, then click **Save video** to download it.
 
 That's it. Your key, uploads and videos stay in the project's `data/` folder when you stop the app.
