@@ -60,7 +60,7 @@ NOED-1 is the project summary, not a build step. There is no NOED-8. The full Ji
 - **First page:** the user pastes their Claude API key. The backend checks it with Anthropic (`models.list`, free, no tokens) and saves it in `data/api_key.json`, so it is asked for only once. Keys with spaces or line breaks are refused. The full key is never logged or sent back to the page; the page only sees the last 4 characters. If FFmpeg is missing, a clear install message is shown instead of the app.
 - **Main page:** a top bar (brand, "Key saved …abcd" and a "Change key" button to replace or remove the key), then chat on the left half and "Your files" on the right half. If the app was updated while the page was open, a blue note under the top bar says "The app was updated. Please reload this page to use the new version." with a **Reload** button (see "The page's version"). Below 900 px wide the halves stack.
 - **Chat half** (`ChatPanel.tsx`): message list, typing box, Send (Enter sends, Shift+Enter is a new line), and under it a small grey privacy note (`PRIVACY_NOTE`: still pictures from the clips go to Claude (Anthropic); the sound stays on the PC, only the words found on the PC are sent). The welcome says the user can ask what's in their clips. Each message goes to Claude with the conversation and the current settings; Waiting lines ("Reading your message…", "Looking at your clips…", "Working out the best edit…", "Almost there…", one every 2 s, the last stays) show (Send is off) until the reply. Claude's reply is shown, then a grey note if something couldn't be done, and problems in red (a failed message is left out of the conversation, so it can just be sent again). The right half then applies the settings and makes the video or finds the words (see "Chat decisions"). The conversation is kept until the page is refreshed.
-- **Uploads half** (`UploadPanel.tsx`), top to bottom: header "Your files" with "+ Add files"; the timeline strip (`Timeline.tsx`: one blue block per clip, grey for pictures, sized by length out of 1:30, "0:47 of 1:30 used"); the file list (takes all the room above the settings and gets its own scrollbar, so adding files never moves the settings); the tabs and the bottom bar (`MakeVideoBar.tsx`), fixed at the bottom with a fixed height (`--settings-height`: 360 px, 280 px on windows 760 px tall or less; the open tab scrolls inside).
+- **Uploads half** (`UploadPanel.tsx`), top to bottom: header "Your files" with "+ Add files"; the timeline strip (`Timeline.tsx`: one blue block per clip, grey for pictures, sized by length out of 1:30, "0:47 of 1:30 used"); the file list (takes all the room above the settings and gets its own scrollbar, so adding files never moves the settings); the tabs and the bottom bar (`MakeVideoBar.tsx`), fixed at the bottom with a fixed height (`--settings-height`: 400 px, 300 px on windows 760 px tall or less; the open tab scrolls inside).
   - With no files: a big empty area with "Choose files". Files from the computer can be dropped anywhere in this half, several at once, uploaded one after another with a progress bar each. A file dropped elsewhere on the page is ignored (a `window` listener stops the browser opening it).
   - Each row: preview (no preview shows ▶, music ♪), name, "Video, 0:15, 24 MB", and a ✕ delete button. Clips and pictures have ▲▼ arrows (turned off while the video is cut: the order is then set in the Pieces tab, the tooltip says so); music has none (it is not joined) and is listed last under a "Music" heading.
   - The timeline shows the pieces the video uses (whole clips until something is cut), and once cut its caption starts with "Cut video 0:30 · ".
@@ -341,15 +341,20 @@ Backend available at http://localhost:8000 in both ways
 
 ## Color Scheme
 
-- Background: `#0f1115`
-- Panel: `#181b22`
-- Accent Blue: `#4f8cff` (buttons and links)
-- Text: `#f2f4f8`
-- Gray Text: `#8a91a0`
+Clean, modern, dark navy with subtle frosted glass (chosen by the user on 2026-12-09: "clean modern, glass buttons, easy to read"; they picked dark navy + blue, subtle glass and slightly bigger text). All values are variables at the top of `frontend/app/globals.css`.
+
+- Background: `#0b1020` (deep navy), with one faint blue light from the top left (two very soft radial gradients of the accent) so the glass has something to frost
+- Panel: navy glass `rgba(23, 32, 58, 0.62)` with `backdrop-filter: blur(18px) saturate(140%)` (`--glass`), a thin light top edge (`--edge`) and a soft shadow (`--lift`); browsers without blur get solid `#161f38`
+- Accent Blue: `#5b8cff` (buttons and links)
+- Text: `#eef2fb`
+- Gray Text: `#a6b0c6` (stronger than before, for easy reading)
 - Error Text: `#ff6b6b` (error messages only)
-- Border: `#262a33` (faint lines around panels and inputs)
+- Border: `rgba(166, 184, 230, 0.14)` (faint lines around panels and inputs)
+- Boxes you type in, previews and small hints: a dark well `rgba(6, 10, 22, 0.55)` (`--field`)
+
+Buttons are glass: the main ones (`.button`: Make video, Send, Save key, Find the words, Choose files, Save video) are blue glass (a light-to-deeper blue gradient of the accent, a bright top edge and a soft blue glow, a little brighter on hover); the others (`.button.secondary`: + Add files, Close) are clear glass. Links (Change key, + Add text…) stay plain blue text. Text is about 10% bigger than the browser's usual size (`html { font-size: 110% }`, body `0.9375rem`, line height 1.55), so the settings area is a little taller (`--settings-height` 400 px, 300 px on short windows). `color-scheme: dark` makes dropdown lists open dark.
 
 Also allowed (chosen by the user, like professional editing apps):
-- Accent blue also marks the brand (the logo mark), the clip blocks on the timeline, the selected tab, and a soft glow around the box being typed in.
+- Accent blue also marks the brand (the logo mark), the clip blocks on the timeline, the selected tab (a small piece of blue glass), and a soft glow around the box being typed in.
 - Error red also shows on the delete ✕ when pointed at, and on the "!" hint of a tab that needs attention.
 - Hover and selected backgrounds are see-through tints of these colours (`--accent-soft`, `--hover`), never new colours.

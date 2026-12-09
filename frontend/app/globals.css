@@ -1,19 +1,26 @@
-/* Short Video Editor — one calm dark workspace.
-   Colours are the project's scheme (CLAUDE.md). Blue is kept for the one main
-   action and the selected tab; everything else stays quiet. */
+/* Short Video Editor — a dark navy workspace with frosted-glass panels.
+   Colours are the project's scheme (CLAUDE.md). Blue is kept for the main
+   actions and the selected tab; everything else stays quiet. The glass is
+   subtle on purpose: text must stay sharp and easy to read. */
 
 :root {
-  --background: #0f1115;
-  --panel: #181b22;
-  --accent: #4f8cff;
-  --text: #f2f4f8;
-  --gray: #8a91a0;
+  color-scheme: dark; /* dropdown lists and scrollbars open dark too */
+  --background: #0b1020;
+  --accent: #5b8cff;
+  --text: #eef2fb;
+  --gray: #a6b0c6;
   --error: #ff6b6b;
-  --border: #262a33;
+  /* Glass: see-through navy panels, a faint light edge, wells for typing. */
+  --panel: rgba(23, 32, 58, 0.62);
+  --border: rgba(166, 184, 230, 0.14);
+  --edge: rgba(255, 255, 255, 0.09); /* light catching the top edge of the glass */
+  --field: rgba(6, 10, 22, 0.55); /* boxes you type in, previews, small hints */
+  --glass: blur(18px) saturate(140%);
+  --lift: 0 18px 48px rgba(2, 5, 14, 0.45); /* the shadow under a glass panel */
   /* Tints of the scheme's own colours (no new colours). */
-  --accent-soft: rgba(79, 140, 255, 0.14);
-  --hover: rgba(242, 244, 248, 0.04);
-  --dim: rgba(15, 17, 21, 0.85); /* the background colour, see-through: behind the video player */
+  --accent-soft: rgba(91, 140, 255, 0.16);
+  --hover: rgba(238, 242, 251, 0.06);
+  --dim: rgba(11, 16, 32, 0.78); /* the background colour, see-through: behind the video player */
 
   /* Spacing scale */
   --s1: 4px;
@@ -30,7 +37,7 @@
 
   --font: var(--font-ui), system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --text-small: 0.8125rem; /* hints, file details, the timeline caption */
-  --settings-height: 360px; /* the tabs + bottom bar, fixed at the bottom of the files half */
+  --settings-height: 400px; /* the tabs + bottom bar, fixed at the bottom of the files half */
 }
 
 * {
@@ -44,12 +51,24 @@ body {
   height: 100%;
 }
 
+/* About 10% bigger than the browser's usual text, so everything is easy to read
+   (every rem size follows). */
+html {
+  font-size: 110%;
+}
+
 body {
-  background: var(--background);
+  /* One faint blue light from the top left, so the glass panels have
+     something soft to frost. */
+  background:
+    radial-gradient(1100px 700px at 8% -12%, rgba(91, 140, 255, 0.16), transparent 62%),
+    radial-gradient(900px 600px at 105% 112%, rgba(91, 140, 255, 0.07), transparent 60%),
+    var(--background);
+  background-attachment: fixed;
   color: var(--text);
   font-family: var(--font);
-  font-size: 15px;
-  line-height: 1.5;
+  font-size: 0.9375rem;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -102,37 +121,62 @@ h2 {
 
 /* ---------- Controls ---------- */
 
+/* Main buttons: blue glass, lit along the top edge, with a soft blue glow. */
 .button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--s2);
   padding: 10px var(--s5);
-  border: 1px solid transparent;
+  border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: var(--r-control);
-  background: var(--accent);
+  background: linear-gradient(180deg, rgba(122, 162, 255, 0.96), rgba(78, 124, 242, 0.96));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 6px 18px rgba(91, 140, 255, 0.28);
+  -webkit-backdrop-filter: var(--glass);
+  backdrop-filter: var(--glass);
   color: var(--text);
   font: inherit;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
   text-decoration: none; /* also used on links, like Save video */
+  transition: filter 0.15s, box-shadow 0.15s, background-color 0.15s;
 }
 
+.button:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 8px 24px rgba(91, 140, 255, 0.38);
+}
+
+.button:active:not(:disabled) {
+  filter: brightness(0.96);
+}
+
+/* Other buttons: clear glass. */
 .button.secondary {
   padding: 7px var(--s4);
-  background: transparent;
+  background: rgba(238, 242, 251, 0.06);
   border-color: var(--border);
+  box-shadow: inset 0 1px 0 var(--edge);
+  color: var(--text);
   font-weight: 600;
   font-size: 0.875rem;
 }
 
 .button.secondary:hover:not(:disabled) {
-  border-color: var(--gray);
+  filter: none;
+  background: rgba(238, 242, 251, 0.11);
+  border-color: rgba(166, 184, 230, 0.3);
+  box-shadow: inset 0 1px 0 var(--edge);
 }
 
 .button:disabled {
   opacity: 0.45;
+  box-shadow: none;
   cursor: not-allowed;
 }
 
@@ -156,7 +200,7 @@ select {
   padding: 10px var(--s3);
   border-radius: var(--r-control);
   border: 1px solid var(--border);
-  background: var(--background);
+  background: var(--field);
   color: var(--text);
   font: inherit;
 }
@@ -193,9 +237,12 @@ progress {
 
 .card {
   width: 100%;
-  max-width: 440px;
+  max-width: 460px;
   background: var(--panel);
+  -webkit-backdrop-filter: var(--glass);
+  backdrop-filter: var(--glass);
   border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--edge), var(--lift);
   border-radius: var(--r-panel);
   padding: var(--s6);
   display: flex;
@@ -226,6 +273,9 @@ progress {
   align-items: center;
   padding: var(--s3) var(--s5);
   border-bottom: 1px solid var(--border);
+  background: rgba(11, 16, 32, 0.45);
+  -webkit-backdrop-filter: var(--glass);
+  backdrop-filter: var(--glass);
 }
 
 .brand {
@@ -270,7 +320,10 @@ progress {
 
 .panel {
   background: var(--panel);
+  -webkit-backdrop-filter: var(--glass);
+  backdrop-filter: var(--glass);
   border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--edge), var(--lift);
   border-radius: var(--r-panel);
   display: flex;
   flex-direction: column;
@@ -313,7 +366,9 @@ progress {
 
 .message.from-app {
   align-self: flex-start;
-  background: var(--background);
+  background: rgba(238, 242, 251, 0.07); /* a light glass bubble */
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--edge);
   border-bottom-left-radius: 4px;
 }
 
@@ -363,7 +418,7 @@ progress {
   gap: 2px;
   height: 10px;
   border-radius: var(--r-pill);
-  background: var(--background);
+  background: var(--field);
   overflow: hidden;
 }
 
@@ -455,7 +510,7 @@ progress {
   flex-shrink: 0;
   object-fit: cover;
   border-radius: 6px;
-  background: var(--background);
+  background: var(--field);
   -webkit-user-drag: none; /* a preview must not be dragged back in as a new upload */
   user-select: none;
 }
@@ -583,13 +638,14 @@ progress {
 
 .tab[aria-selected="true"] {
   background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px rgba(91, 140, 255, 0.32), inset 0 1px 0 var(--edge);
   color: var(--text);
 }
 
 .tab-hint {
   padding: 0 7px;
   border-radius: var(--r-pill);
-  background: var(--background);
+  background: var(--field);
   color: var(--gray);
   font-size: 0.75rem;
   font-weight: 700;
@@ -778,7 +834,7 @@ progress {
 
 @media (min-width: 901px) and (max-height: 760px) {
   :root {
-    --settings-height: 280px;
+    --settings-height: 300px;
   }
 }
 
@@ -855,6 +911,8 @@ progress {
   justify-content: center;
   padding: var(--s4);
   background: var(--dim);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
 }
 
 .player-card {
@@ -864,8 +922,11 @@ progress {
   max-width: 100%;
   max-height: 100%;
   padding: var(--s4);
-  background: var(--panel);
+  background: rgba(23, 32, 58, 0.82); /* a little more solid: it sits over the dimmed page */
+  -webkit-backdrop-filter: var(--glass);
+  backdrop-filter: var(--glass);
   border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--edge), var(--lift);
   border-radius: var(--r-panel);
   outline: none; /* it only holds the focus after a click on an empty part */
 }
@@ -877,7 +938,7 @@ progress {
   aspect-ratio: 9 / 16;
   max-width: 100%;
   object-fit: contain;
-  background: var(--background);
+  background: var(--background); /* solid navy around the video */
   border-radius: var(--r-control);
 }
 
@@ -899,5 +960,12 @@ progress {
 
   .player-actions .button {
     flex: 1;
+  }
+}
+
+/* Browsers without frosted glass get solid navy panels instead. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --panel: #161f38;
   }
 }
