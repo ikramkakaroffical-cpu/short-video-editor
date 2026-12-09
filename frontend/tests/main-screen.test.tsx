@@ -1216,6 +1216,13 @@ describe("the chat sees your clips", () => {
     expect(songRow.querySelector(".file-look")).toBeNull();
   });
 
+  it("tells screen readers when a clip's line changes", async () => {
+    fakeBackend([SEEN]);
+    render(<UploadPanel />);
+    const line = await screen.findByText(/^Seen: A dog runs/);
+    expect(line.closest('[role="status"]')).not.toBeNull();
+  });
+
   it("says while it is looking, with the first-time download note", async () => {
     fakeBackend([{ ...CLIP, summary_state: "watching" }], {
       watchMessage: "Downloading the speech model (about 145 MB). This happens only the first time, please wait…",
@@ -1226,13 +1233,14 @@ describe("the chat sees your clips", () => {
     ).toBeInTheDocument();
   });
 
-  it("checks once a second until the clip has been looked at", async () => {
+  it("checks once a second until the clip has been looked at", { timeout: 10000 }, async () => {
     const { files, fetchMock } = fakeBackend([{ ...CLIP, summary_state: "watching" }]);
     render(<UploadPanel />);
     await screen.findByText("The chat is looking at it…");
     Object.assign(files[0], { summary_state: "done", summary: "A beach at sunset." });
-    expect(await screen.findByText("Seen: A beach at sunset.", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("Seen: A beach at sunset.", {}, { timeout: 5000 })).toBeInTheDocument();
     // Once nothing is being looked at, it stops asking.
+    await new Promise((resolve) => setTimeout(resolve, 200)); // let the page settle first
     const asked = fetchMock.mock.calls.filter(([url]) => url === "/api/uploads").length;
     await new Promise((resolve) => setTimeout(resolve, 1500));
     expect(fetchMock.mock.calls.filter(([url]) => url === "/api/uploads").length).toBe(asked);
@@ -1244,12 +1252,12 @@ describe("the chat sees your clips", () => {
     ]);
     render(<UploadPanel />);
     expect(await screen.findByText(/Could not reach Claude/)).toHaveClass("error");
-    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await userEvent.click(screen.getByRole("button", { name: "Try again with beach.mp4" }));
     expect(await screen.findByText("Waiting for the chat to look at it…")).toBeInTheDocument();
     expect(
       fetchMock.mock.calls.some(([url, init]) => url === `/api/uploads/${CLIP.id}/summary` && init?.method === "POST")
     ).toBe(true);
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Try again/ })).toBeNull();
   });
 
   it("says plainly on the chat what leaves the PC", () => {

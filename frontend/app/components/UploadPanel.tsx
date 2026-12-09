@@ -57,8 +57,21 @@ function describe(file: UploadedFile): string {
   return `${KINDS[file.kind].name}, ${formatDuration(file.seconds)}, ${formatSize(file.size)}`;
 }
 
-/** Whether the chat knows what happens in a clip or picture (not for music). */
+/** Whether the chat knows what happens in a clip or picture (not for music).
+ * It is a status area, so screen readers say when it changes. */
 function SummaryLine(props: {
+  file: UploadedFile;
+  watchMessage: string | null;
+  onLookAgain: (file: UploadedFile) => void;
+}) {
+  return (
+    <span className="file-look-status" role="status">
+      <SummaryText {...props} />
+    </span>
+  );
+}
+
+function SummaryText(props: {
   file: UploadedFile;
   watchMessage: string | null;
   onLookAgain: (file: UploadedFile) => void;
@@ -83,7 +96,12 @@ function SummaryLine(props: {
       return (
         <span className="file-look failed">
           <span className="error">{file.summary_message}</span>{" "}
-          <button type="button" className="link-button" onClick={() => props.onLookAgain(file)}>
+          <button
+            type="button"
+            className="link-button"
+            aria-label={`Try again with ${file.name}`}
+            onClick={() => props.onLookAgain(file)}
+          >
             Try again
           </button>
         </span>
@@ -181,12 +199,19 @@ export default function UploadPanel({ order = null, onSettingsChange }: Props) {
   // While the chat is looking at clips, ask once a second how it is going.
   // An answer older than a later change (upload, delete, reorder) is ignored.
   const watching = list?.files.some(isBeingLookedAt) ?? false;
+  const polling = useRef(false); // a slow answer is waited for, not asked again
   const askList = useCallback(async () => {
-    const request = ++latestRequest.current;
-    return { request, fresh: await listUploads() };
+    if (polling.current) return null;
+    polling.current = true;
+    try {
+      const request = ++latestRequest.current;
+      return { request, fresh: await listUploads() };
+    } finally {
+      polling.current = false;
+    }
   }, []);
-  const onListAnswer = useCallback((answer: { request: number; fresh: UploadList }) => {
-    if (answer.request === latestRequest.current) setList(answer.fresh);
+  const onListAnswer = useCallback((answer: { request: number; fresh: UploadList } | null) => {
+    if (answer && answer.request === latestRequest.current) setList(answer.fresh);
   }, []);
   usePolling(watching, askList, onListAnswer, setListError);
 

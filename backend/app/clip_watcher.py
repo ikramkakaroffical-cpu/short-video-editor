@@ -26,6 +26,9 @@ from app.uploads import UploadStore
 logger = logging.getLogger("uvicorn.error")
 
 NO_KEY_MESSAGE = "Please add your Claude API key first."
+
+# The real speech model, by this name so tests can block it in one place.
+listen_on_pc = captions.listen
 TRY_AGAIN_MESSAGE = f"{FAILED_MESSAGE} Please try again."
 
 
@@ -36,8 +39,8 @@ class ClipWatcher:
     ):
         self._store = store
         self._keys = key_store
-        self._summarize = summarizer or ask_claude_to_summarize
-        self._listen = listener or captions.listen
+        self._summarize = summarizer
+        self._listen = listener
         self._lock = threading.Condition()
         self._queue: list[str] = []
         self._current: str | None = None
@@ -61,7 +64,7 @@ class ClipWatcher:
         """Look at every clip and picture that has no summary yet (e.g. uploaded
         before the app was closed, or before this app could look at clips)."""
         for upload in self._store.list():
-            if upload.kind != "music" and self._store.read_summary(upload.id) is None:
+            if upload.kind != "music" and self.summary(upload.id) is None:  # none, or damaged
                 self.add(upload.id)
 
     def forget(self, upload_id: str) -> None:
@@ -122,6 +125,10 @@ class ClipWatcher:
         if upload is None or upload.kind == "music":
             return
         try:
+            # No key: say so at once, before any listening (or a model download).
+            key = self._keys.load()
+            if key is None:
+                raise ChatError(NO_KEY_MESSAGE, 400)
             with tempfile.TemporaryDirectory() as temp:
                 folder = Path(temp)
                 with self.reading:
@@ -134,10 +141,8 @@ class ClipWatcher:
                         sound = folder / "sound.wav"
                         sound_for_listening(path, upload.seconds, sound)
                 speech = self._hear(sound) if sound else []
-            key = self._keys.load()
-            if key is None:
-                raise ChatError(NO_KEY_MESSAGE, 400)
-            answer = self._summarize(key, frames, speech, upload.kind, upload.seconds)
+            summarize = self._summarize or ask_claude_to_summarize
+            answer = summarize(key, frames, speech, upload.kind, upload.seconds)
             summary = finished_summary(answer, speech, upload.seconds)
         except ChatError as error:
             summary = ClipSummary(state="failed", message=str(error))
@@ -147,7 +152,17 @@ class ClipWatcher:
             logger.exception("Looking at a clip failed")
             summary = ClipSummary(state="failed", message=TRY_AGAIN_MESSAGE)
         with self.reading:  # saved only if the upload wasn't deleted meanwhile
-            self._store.save_summary(upload_id, summary.model_dump_json())
+            try:
+                self._store.save_summary(upload_id, summary.model_dump_json())
+            except OSError:
+                # Rare (e.g. the disk is full). Save a short failure instead, so
+                # the page offers Try again rather than showing nothing.
+                logger.exception("Saving what the chat saw in a clip failed")
+                failed = ClipSummary(state="failed", message=TRY_AGAIN_MESSAGE)
+                try:
+                    self._store.save_summary(upload_id, failed.model_dump_json())
+                except OSError:
+                    pass  # looked at again the next time the app starts
 
     def _hear(self, sound: Path):
         """The words said, found on this PC. The first time, the speech model is
@@ -156,7 +171,7 @@ class ClipWatcher:
         if first_time:
             self._set_message(DOWNLOADING_MESSAGE)
         try:
-            _, words = self._listen(sound, lambda fraction: None)
+            _, words = (self._listen or listen_on_pc)(sound, lambda fraction: None)
         except Exception:
             if first_time and not captions.model_is_downloaded():
                 logger.exception("Downloading the speech model failed")

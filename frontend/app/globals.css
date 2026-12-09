@@ -480,17 +480,20 @@ progress {
   font-variant-numeric: tabular-nums;
 }
 
-/* What the chat saw in the clip: one line, cut short with … (full text on hover). */
+/* What the chat saw in the clip: up to two lines, then cut short with …
+   (full text on hover). */
 .file-look {
   font-size: var(--text-small);
   color: var(--gray);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .file-look.failed {
-  white-space: normal;
+  display: block;
 }
 
 .file-look .link-button {

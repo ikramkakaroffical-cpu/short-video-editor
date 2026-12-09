@@ -3,6 +3,7 @@ summary made once per upload (with a pretend Claude and speech model), shown
 on the page and given to the chat. Plus one live test with the real ones."""
 
 import io
+import logging
 import os
 import threading
 
@@ -213,10 +214,12 @@ def test_a_picture_is_sent_alone_without_words(monkeypatch):
     assert [block["type"] for block in content] == ["text", "image"]
 
 
-def test_no_connection_gives_a_plain_message():
-    with pytest.raises(ChatError) as error:
-        ask_claude_to_summarize(KEY, [(0.0, b"x")], [], "picture", 3.0, base_url="http://127.0.0.1:9")
+def test_no_connection_gives_a_plain_message_and_never_logs_the_key(caplog):
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(ChatError) as error:
+            ask_claude_to_summarize(KEY, [(0.0, b"x")], [], "picture", 3.0, base_url="http://127.0.0.1:9")
     assert "internet" in str(error.value)
+    assert KEY not in caplog.text and KEY not in str(error.value)
 
 
 # ----- Looking at uploads in the background -----
@@ -489,3 +492,67 @@ def test_live_the_real_claude_summarizes_a_clip_with_speech(media, tmp_path):
     assert summary.overview and summary.moments
     said = " ".join(line.text for line in summary.speech).lower()
     assert "beach" in said and "channel" in said
+
+
+@needs_ffmpeg
+def test_a_damaged_summary_is_made_again_when_the_app_starts(media, tmp_path):
+    store = UploadStore(tmp_path / "uploads")
+    with open(media["video"], "rb") as f:
+        temp = store.receive(f)
+    clip = store.add(temp, "clip.mp4", "video", 2.0)
+    store.save_summary(clip.id, "{broken")
+    client, watcher, claude = watching_app(tmp_path)
+    with client:
+        wait_until_seen(watcher)
+        assert file_entry(client, clip.id)["summary_state"] == "done"
+    assert len(claude.calls) == 1
+
+
+@needs_ffmpeg
+def test_if_saving_fails_a_failure_is_saved_so_try_again_is_offered(media, tmp_path, monkeypatch):
+    client, watcher, _ = watching_app(tmp_path)
+    store = watcher._store
+    real_save = store.save_summary
+    saved = []
+
+    def save_once_fails(upload_id, text):
+        if not saved:
+            saved.append("failed once")
+            raise OSError("disk full")
+        return real_save(upload_id, text)
+
+    monkeypatch.setattr(store, "save_summary", save_once_fails)
+    with client:
+        clip_id = upload(client, media["video"])
+        wait_until_seen(watcher)
+        entry = file_entry(client, clip_id)
+    assert entry["summary_state"] == "failed"
+    assert entry["summary_message"] == TRY_AGAIN_MESSAGE
+
+
+@needs_ffmpeg
+def test_without_a_key_nothing_is_listened_to(media, tmp_path):
+    heard = []
+
+    def listener(sound, on_progress):
+        heard.append(sound)
+        return pretend_listener(sound, on_progress)
+
+    client, watcher, _ = watching_app(tmp_path, listener=listener, with_key=False)
+    with client:
+        clip_id = upload(client, media["speech_clip"])
+        wait_until_seen(watcher)
+        assert file_entry(client, clip_id)["summary_message"] == NO_KEY_MESSAGE
+    assert heard == []
+
+
+@needs_ffmpeg
+def test_an_app_made_without_a_pretend_claude_still_never_calls_the_real_one(media, tmp_path):
+    keys = KeyStore(tmp_path / "api_key.json")
+    keys.save(KEY)
+    store = UploadStore(tmp_path / "uploads")
+    watcher = ClipWatcher(store, keys)  # the real parts, blocked outside live tests
+    with make_test_app(tmp_path, key_store=keys, upload_store=store, clip_watcher=watcher) as client:
+        clip_id = upload(client, media["video"])
+        wait_until_seen(watcher)
+        assert file_entry(client, clip_id)["summary_message"] == TRY_AGAIN_MESSAGE

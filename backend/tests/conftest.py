@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import main
+from app import clip_watcher, main
 from app.captions import Word
 from app.clip_summary import AiMoment, AiSummary
 from app.clip_watcher import ClipWatcher
@@ -45,6 +45,20 @@ def pretend_listener(sound, on_progress):
     """A pretend speech model: always hears the same two words."""
     on_progress(1.0)
     return "en", [Word("Hello", 0.2, 0.5), Word("there.", 0.6, 0.9)]
+
+
+@pytest.fixture(autouse=True)
+def no_real_claude_for_clips(request, monkeypatch):
+    """Outside live tests, looking at clips can never reach the real Claude or
+    the real speech model, even in an app made without make_test_app."""
+    if request.node.get_closest_marker("live"):
+        return
+
+    def blocked(*args, **kwargs):
+        raise RuntimeError("a test tried to use the real Claude or speech model")
+
+    monkeypatch.setattr(clip_watcher, "ask_claude_to_summarize", blocked)
+    monkeypatch.setattr(clip_watcher, "listen_on_pc", blocked)
 
 
 def make_test_app(tmp_path: Path, **parts) -> TestClient:

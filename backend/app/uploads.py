@@ -149,7 +149,17 @@ class UploadStore:
             return False
         temp = self._summary(upload_id).with_suffix(".tmp")
         temp.write_text(text, encoding="utf-8")
-        temp.replace(self._summary(upload_id))
+        for attempt in range(5):
+            try:
+                temp.replace(self._summary(upload_id))
+                return True
+            except PermissionError:
+                # On Windows the old summary can't be replaced while the page is
+                # reading it (a moment). Try again shortly.
+                if attempt == 4:
+                    temp.unlink(missing_ok=True)
+                    raise
+                time.sleep(0.1)
         return True
 
     def read_summary(self, upload_id: str) -> str | None:
