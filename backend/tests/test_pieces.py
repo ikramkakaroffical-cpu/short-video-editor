@@ -311,8 +311,8 @@ def test_captions_are_found_for_the_pieces(tmp_path, media):
     assert heard[0] == pytest.approx(2.5, abs=0.15)
     assert job["clips"] == [clip, clip]
     assert job["pieces"] == [
-        {"clip": clip, "start": 0.5, "end": 1.5, "speed": 0.5},
-        {"clip": clip, "start": 1.5, "end": 2.0, "speed": 1.0},
+        {"clip": clip, "start": 0.5, "end": 1.5, "speed": 0.5, "fit": "fit", "keep": "centre"},
+        {"clip": clip, "start": 1.5, "end": 2.0, "speed": 1.0, "fit": "fit", "keep": "centre"},
     ]
 
 
@@ -342,9 +342,9 @@ def test_the_chat_cuts_and_its_pieces_are_checked(tmp_path, media):
         tmp_path, media,
         lambda ids: edit(
             reply="Cut the first half second and slowed the end down. Making it now.",
-            pieces=[AiPiece(clip=ids[0], start=0.5, end=None, speed=1),
-                    AiPiece(clip=ids[1], start=0, end=2, speed=1),
-                    AiPiece(clip=ids[0], start=1.5, end=2, speed=0.5)],
+            pieces=[AiPiece(clip=ids[0], start=0.5, end=None, speed=1, fit="fit", keep="centre"),
+                    AiPiece(clip=ids[1], start=0, end=2, speed=1, fit="fit", keep="centre"),
+                    AiPiece(clip=ids[0], start=1.5, end=2, speed=0.5, fit="fit", keep="centre")],
             texts=[AiText(text="Hi", style="bold", start=0, end=None)],
             action="make_video",
         ),
@@ -370,10 +370,10 @@ def test_an_empty_piece_list_goes_back_to_whole_clips(tmp_path, media):
 
 @needs_ffmpeg
 @pytest.mark.parametrize("bad, message", [
-    (lambda ids: [AiPiece(clip=ids[0], start=0, end=9, speed=1)], "but the clip is only 2 s long"),
-    (lambda ids: [AiPiece(clip=ids[0], start=0, end=None, speed=10)], "speed must be between"),
-    (lambda ids: [AiPiece(clip="madeupid1234", start=0, end=None, speed=1)], "not found"),
-    (lambda ids: [AiPiece(clip=ids[0], start=0, end=None, speed=0.25)] * 12, "The limit is 1:30"),
+    (lambda ids: [AiPiece(clip=ids[0], start=0, end=9, speed=1, fit="fit", keep="centre")], "but the clip is only 2 s long"),
+    (lambda ids: [AiPiece(clip=ids[0], start=0, end=None, speed=10, fit="fit", keep="centre")], "speed must be between"),
+    (lambda ids: [AiPiece(clip="madeupid1234", start=0, end=None, speed=1, fit="fit", keep="centre")], "not found"),
+    (lambda ids: [AiPiece(clip=ids[0], start=0, end=None, speed=0.25, fit="fit", keep="centre")] * 12, "The limit is 1:30"),
 ])
 def test_an_impossible_cut_is_explained_and_nothing_changes(tmp_path, media, bad, message):
     body, _ = app_with(
@@ -393,7 +393,7 @@ def test_texts_kept_must_still_fit_the_shorter_video(tmp_path, media):
     claude = FakeClaude()
     with make_test_app(tmp_path, key_store=store, planner=claude) as client:
         clip = upload(client, media["wide_with_sound"])
-        claude.answer = edit(pieces=[AiPiece(clip=clip, start=0, end=1, speed=1)], action="make_video")
+        claude.answer = edit(pieces=[AiPiece(clip=clip, start=0, end=1, speed=1, fit="fit", keep="centre")], action="make_video")
         current = {"texts": [{"text": "Late", "style": "bold", "start": 1.5, "end": None}]}
         body = say(client, "keep only the first second", current=current).json()
     assert body["edit"] is None

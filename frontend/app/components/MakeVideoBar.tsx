@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
+  DEFAULT_FITS,
+  DEFAULT_KEEPS,
   DEFAULT_MAX_PIECES,
+  DEFAULT_QUALITIES,
   DEFAULT_SPEEDS,
   clipsKey,
   findCaptions,
@@ -49,6 +52,14 @@ const TRANSITION_NAMES: Record<string, { label: string; short: string }> = {
   wipeleft: { label: "Wipe left", short: "Wipe" },
 };
 
+// The file sizes in the bottom bar (keep in step with QUALITIES in
+// backend/app/render.py; a new one shows its raw name).
+const QUALITY_NAMES: Record<string, string> = {
+  best: "Best",
+  smaller: "Smaller",
+  smallest: "Smallest",
+};
+
 const TABS = [
   { id: "text", name: "Text" },
   { id: "captions", name: "Captions" },
@@ -80,6 +91,7 @@ type Choice = {
   songId: string;
   musicLevel: string;
   captionStyle: string;
+  quality: string;
 };
 
 /** Text rows the user can see and change, from the chat's text items. */
@@ -117,6 +129,7 @@ export default function MakeVideoBar({
   const [captionStyle, setCaptionStyle] = useState("clean");
   const [chosenSong, setChosenSong] = useState("");
   const [musicLevel, setMusicLevel] = useState(settings.default_music_level);
+  const [quality, setQuality] = useState(settings.default_quality ?? "best");
   const [playerOpen, setPlayerOpen] = useState(false);
   const tabRefs = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
 
@@ -169,6 +182,8 @@ export default function MakeVideoBar({
 
   // Tell the file list which pieces the video uses (for the timeline).
   const pieceKey = clipsKey(plan);
+  // How each piece fills the screen (not in pieceKey: it doesn't change the sound).
+  const looksKey = plan.pieces.map((p) => `${p.fit ?? "fit"}/${p.keep ?? "centre"}`).join(",");
   useEffect(() => {
     onPiecesChange?.(plan.pieces, pieceRows !== null, length);
     // pieceKey stands for plan.pieces.
@@ -219,7 +234,7 @@ export default function MakeVideoBar({
   // Uses the settings on screen, or the ones the chat just chose (they are not
   // on screen until the next render).
   async function make(
-    choice: Choice = { pieceRows, transition, textRows, songId, musicLevel, captionStyle }
+    choice: Choice = { pieceRows, transition, textRows, songId, musicLevel, captionStyle, quality }
   ) {
     setError(null);
     setPlayerOpen(false); // a new video replaces the one shown
@@ -233,7 +248,9 @@ export default function MakeVideoBar({
             }
           : undefined;
       const music = choice.songId ? { id: choice.songId, volume: choice.musicLevel } : undefined;
-      setJob(await startVideo({ ...clipPlan, texts: toTextItems(choice.textRows), captions, music }));
+      setJob(await startVideo({
+        ...clipPlan, texts: toTextItems(choice.textRows), captions, music, quality: choice.quality,
+      }));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -247,12 +264,13 @@ export default function MakeVideoBar({
       texts: textsForChat(textRows),
       music: songId ? { id: songId, volume: musicLevel } : null,
       caption_style: captionStyle,
+      quality,
       captions_ready: captionsReady,
     });
-    // pieceKey stands for the pieces.
+    // pieceKey and looksKey stand for the pieces.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pieceKey, pieceRows !== null, transition, textRows, songId, musicLevel, captionStyle,
-    captionsReady, onSettingsChange]);
+  }, [pieceKey, looksKey, pieceRows !== null, transition, textRows, songId, musicLevel,
+    captionStyle, quality, captionsReady, onSettingsChange]);
 
   // An order from the chat, followed once: show its settings, then make the
   // video or find the words with them.
@@ -270,6 +288,7 @@ export default function MakeVideoBar({
       songId: edit?.remove_music ? "" : (edit?.music?.id ?? songId),
       musicLevel: edit?.music?.volume ?? musicLevel,
       captionStyle: edit?.caption_style ?? captionStyle,
+      quality: edit?.quality ?? quality,
     };
     const follow = async () => {
       setPieceRows(choice.pieceRows);
@@ -278,6 +297,7 @@ export default function MakeVideoBar({
       setChosenSong(choice.songId);
       setMusicLevel(choice.musicLevel);
       setCaptionStyle(choice.captionStyle);
+      setQuality(choice.quality);
       if (order.action === "find_captions") {
         setTab("captions"); // so the user sees the words appear and can check them
         await findWords(choice.pieceRows, choice.transition);
@@ -364,6 +384,8 @@ export default function MakeVideoBar({
             onChange={setPieceRows}
             onWholeClips={() => setPieceRows(null)}
             speeds={settings.speeds ?? DEFAULT_SPEEDS}
+            fits={settings.fits ?? DEFAULT_FITS}
+            keeps={settings.keeps ?? DEFAULT_KEEPS}
             maxPieces={settings.max_pieces ?? DEFAULT_MAX_PIECES}
             disabled={running}
           />
@@ -429,6 +451,21 @@ export default function MakeVideoBar({
             <span className="muted">Video length</span>
             <strong>{clips.length ? formatDuration(Math.floor(length)) : "–"}</strong>
           </p>
+          <label className="file-size">
+            <span className="muted">File size</span>
+            <select
+              value={quality}
+              onChange={(e) => setQuality(e.target.value)}
+              disabled={running}
+              title="Smaller files are quicker to send (for example on WhatsApp) but a bit less sharp."
+            >
+              {(settings.qualities ?? DEFAULT_QUALITIES).map((q) => (
+                <option key={q} value={q}>
+                  {QUALITY_NAMES[q] ?? q}
+                </option>
+              ))}
+            </select>
+          </label>
           <button
             type="button"
             className="button"

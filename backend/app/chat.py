@@ -20,7 +20,7 @@ from app.media import PICTURE_SECONDS
 from app.pieces import (
     MAX_PIECES, MAX_SPEED, MAX_VIDEO_SECONDS, MIN_PIECE_SECONDS, MIN_SPEED, Piece,
 )
-from app.render import MUSIC_LEVELS, TRANSITION_SECONDS, TRANSITIONS
+from app.render import DEFAULT_QUALITY, MUSIC_LEVELS, TRANSITION_SECONDS, TRANSITIONS
 from app.text import MAX_TEXT_CHARS, MAX_TEXT_ITEMS, TextItem
 from app.uploads import Upload
 
@@ -35,6 +35,9 @@ Transition = Literal["none", "fade", "dissolve", "slideleft", "wipeleft"]
 Style = Literal["bold", "clean", "highlight"]
 Volume = Literal["quiet", "medium", "loud"]
 Action = Literal["none", "make_video", "find_captions"]
+Fit = Literal["fit", "fill"]
+Keep = Literal["left", "centre", "right"]
+Quality = Literal["best", "smaller", "smallest"]
 
 
 class ChatTurn(BaseModel):
@@ -56,6 +59,7 @@ class CurrentSettings(BaseModel):
     texts: list[TextItem] = []
     music: CurrentMusic | None = None
     caption_style: str = "clean"
+    quality: str = DEFAULT_QUALITY  # file size: best, smaller or smallest
     captions_ready: bool = False  # captions were found and still fit the clips
 
 
@@ -74,6 +78,8 @@ class AiPiece(BaseModel):
     start: float  # seconds inside the clip
     end: float | None  # seconds inside the clip; None means until the clip ends
     speed: float
+    fit: Fit  # "fit" = whole picture with black bars, "fill" = zoomed in to fill the screen
+    keep: Keep  # when filling, which part stays in view
 
 
 class AiMusic(BaseModel):
@@ -92,6 +98,7 @@ class AiEdit(BaseModel):
     music: AiMusic | None
     remove_music: bool
     caption_style: Style | None
+    quality: Quality | None  # file size; null keeps it
     action: Action
 
 
@@ -181,10 +188,13 @@ def build_system_prompt(
     music = f"{current.music.id} at {current.music.volume}" if current.music else "no music"
     names = {f.id: clean_name(f.name) for f in clips}
 
+    def looks(piece: Piece) -> str:
+        return f"fill keeping the {piece.keep}" if piece.fit == "fill" else "fit"
+
     def piece_line(number: int, piece: Piece) -> str:
         end = "the end" if piece.end is None else f"{piece.end:g} s"
         return (f'  {number}. clip {piece.clip} ("{names.get(piece.clip, "?")}") '
-                f"from {piece.start:g} s to {end}, speed {piece.speed:g}x")
+                f"from {piece.start:g} s to {end}, speed {piece.speed:g}x, {looks(piece)}")
 
     if current.pieces:
         pieces = "pieces, in this order:\n" + "\n".join(
@@ -245,6 +255,15 @@ What you can change:
   - Send the full new list, including the pieces you keep. [] goes back to whole clips.
     Null keeps the current pieces. While pieces are set, they decide the video's order:
     to reorder, send the pieces in the new order (clip_order only orders the file list).
+  - fit and keep (every piece has them): how the piece fills the tall screen. "fit" (the
+    usual choice) shows the whole picture, with black bars above and below a wide clip.
+    "fill" zooms in until the screen is full (no black bars), cutting off the sides of a wide
+    clip (or the top and bottom of a very tall one). Never stretched. keep says which part
+    stays in view when filling: "left", "centre" or "right" (use "centre" with "fit").
+    "Fill the screen", "no black bars", "zoom in" = fill. "Keep me in the picture", "keep the
+    dog in view" = fill, keeping the side where "What happens" says they are (centre if it
+    doesn't say). To change only how pieces look, send the current pieces with the new fit
+    and keep. A tall clip already fills the screen, so fill changes little there.
 - transition: one style used between every two clips: {", ".join(TRANSITIONS)}.
   "none" is a straight cut. Each other transition overlaps the clips by {TRANSITION_SECONDS:g} s.
   Null keeps the current one.
@@ -258,6 +277,9 @@ What you can change:
   the user doesn't say). It always plays quieter than the voices. Set remove_music to true
   to remove the music. Null and false keep the current music.
 - caption_style: the style for captions from the voice. Null keeps it.
+- quality: the file size of the video: "best" (sharpest, biggest file), "smaller" or
+  "smallest" (for example for WhatsApp or a slow upload; a bit less sharp). It is always the
+  same tall size and shape. Null keeps it.
 
 What happens next (action):
 - "make_video" when the user asks for an edit or asks you to make the video.
@@ -271,7 +293,8 @@ If there are no clips yet, use "none" and ask the user to upload some.
 
 What you know about the clips:
 - Under each clip below is what the app saw in it ("What happens", with times inside that
-  clip, made from still pictures every half second, up to a second apart in long clips) and the words people say in it
+  clip, made from still pictures every half second, up to a second apart in long clips;
+  "(main subject: left)" says where the main person or thing is in the picture) and the words people say in it
   ("Words said", found on this computer). Use them to answer questions like "what's in my
   clips?" or "which clip is the funniest?", and to follow requests like "put the clip where
   the dog jumps first" (change clip_order).
@@ -297,6 +320,7 @@ Current settings:
 {texts}
 - music: {music}
 - caption style: {current.caption_style}
+- file size: {current.quality}
 - captions from the voice: {"found and checked, they will be added" if current.captions_ready else "none"}
 - video length with these settings: {video_seconds:.1f} s
 """

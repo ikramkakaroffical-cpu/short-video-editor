@@ -738,6 +738,7 @@ progress {
 
 .make-row {
   display: flex;
+  flex-wrap: wrap; /* length, file size and Make video wrap on very narrow windows */
   align-items: center;
   justify-content: space-between;
   gap: var(--s4);
@@ -754,6 +755,16 @@ progress {
   font-size: 1.375rem;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
+}
+
+/* File size (Best / Smaller / Smallest), next to Make video. */
+.file-size {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-left: auto;
+  font-size: var(--text-small);
+  line-height: 1.3;
 }
 
 .make-progress {

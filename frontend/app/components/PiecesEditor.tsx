@@ -8,8 +8,21 @@ import { formatDuration } from "@/lib/format";
 // when inside it, and how fast. The user (or the chat) can trim, remove a
 // middle part (two pieces of one clip), reuse a clip, speed up or slow down.
 // Without any cut, there is one whole piece per clip, in the file list order.
+// Each piece also fits the tall screen (black bars) or fills it (zoomed in),
+// keeping the left, centre or right in view.
 
-export type PieceRow = { key: string; clip: string; from: string; to: string; speed: number };
+export type PieceRow = {
+  key: string;
+  clip: string;
+  from: string;
+  to: string;
+  speed: number;
+  fit: string;
+  keep: string;
+};
+
+const FIT = "fit";
+const CENTRE = "centre";
 
 let nextKey = 0;
 
@@ -26,6 +39,8 @@ export function pieceRowsFrom(pieces: Piece[]): PieceRow[] {
     from: String(Number(p.start.toFixed(2))),
     to: String(Number(p.end.toFixed(2))),
     speed: p.speed,
+    fit: p.fit ?? FIT,
+    keep: p.keep ?? CENTRE,
   }));
 }
 
@@ -37,12 +52,22 @@ export function wholeRows(clips: UploadedFile[]): PieceRow[] {
     from: "0",
     to: String(c.seconds),
     speed: 1,
+    fit: FIT,
+    keep: CENTRE,
   }));
 }
 
 /** A whole piece of one clip, as a new row. */
 export function newPieceRow(clip: UploadedFile): PieceRow {
-  return { key: `piece-${nextKey++}`, clip: clip.id, from: "0", to: String(clip.seconds), speed: 1 };
+  return {
+    key: `piece-${nextKey++}`,
+    clip: clip.id,
+    from: "0",
+    to: String(clip.seconds),
+    speed: 1,
+    fit: FIT,
+    keep: CENTRE,
+  };
 }
 
 /** What the backend needs. Empty "from" means 0, empty "to" means the clip's
@@ -57,7 +82,14 @@ export function toPieces(rows: PieceRow[], clips: UploadedFile[]): Piece[] {
       throw new Error(`Piece ${i + 1}: times must be seconds, like 2 or 3.5.`);
     }
     if (clip && end > length && end <= length + END_SLACK) end = length;
-    return { clip: row.clip, start, end, speed: clip?.kind === "picture" ? 1 : row.speed };
+    return {
+      clip: row.clip,
+      start,
+      end,
+      speed: clip?.kind === "picture" ? 1 : row.speed,
+      fit: row.fit,
+      keep: row.keep,
+    };
   });
 }
 
@@ -73,6 +105,16 @@ export function usablePieces(rows: PieceRow[], clips: UploadedFile[]): Piece[] {
   });
 }
 
+const FIT_LABELS: Record<string, string> = {
+  fit: "Fit (black bars)",
+  fill: "Fill (zoom in)",
+};
+const KEEP_LABELS: Record<string, string> = {
+  left: "Keep left",
+  centre: "Keep centre",
+  right: "Keep right",
+};
+
 function speedLabel(speed: number): string {
   if (speed === 1) return "1x (normal)";
   return speed < 1 ? `${speed}x (slow)` : `${speed}x (fast)`;
@@ -85,12 +127,14 @@ type Props = {
   onChange: (rows: PieceRow[]) => void;
   onWholeClips: () => void;
   speeds: number[];
+  fits: string[];
+  keeps: string[];
   maxPieces: number;
   disabled: boolean;
 };
 
 export default function PiecesEditor({
-  rows, cut, clips, onChange, onWholeClips, speeds, maxPieces, disabled,
+  rows, cut, clips, onChange, onWholeClips, speeds, fits, keeps, maxPieces, disabled,
 }: Props) {
   const [toAdd, setToAdd] = useState("");
   const adding = clips.find((c) => c.id === toAdd) ?? clips[0];
@@ -196,6 +240,32 @@ export default function PiecesEditor({
                   ✕
                 </button>
               </div>
+              <div className="row-controls piece-looks">
+                <select
+                  aria-label={`How piece ${n} fills the screen`}
+                  value={row.fit}
+                  onChange={(e) => change(row.key, { fit: e.target.value })}
+                >
+                  {fits.map((f) => (
+                    <option key={f} value={f}>
+                      {FIT_LABELS[f] ?? f}
+                    </option>
+                  ))}
+                </select>
+                {row.fit === "fill" && (
+                  <select
+                    aria-label={`Part of piece ${n} kept in view`}
+                    value={row.keep}
+                    onChange={(e) => change(row.key, { keep: e.target.value })}
+                  >
+                    {keeps.map((k) => (
+                      <option key={k} value={k}>
+                        {KEEP_LABELS[k] ?? k}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
             </li>
           );
         })}
@@ -227,9 +297,10 @@ export default function PiecesEditor({
         )}
       </div>
       <p className="hint">
-        Times are seconds inside each clip. The video plays these pieces in this order. Ask the
-        chat to cut for you, like &quot;cut the first 3 seconds&quot; or &quot;make it 30
-        seconds&quot;.
+        Times are seconds inside each clip. The video plays these pieces in this order.
+        &quot;Fill&quot; zooms a wide clip in so there are no black bars, cutting off its sides.
+        Ask the chat to cut for you, like &quot;cut the first 3 seconds&quot;, &quot;make it 30
+        seconds&quot; or &quot;fill the screen and keep me in view&quot;.
       </p>
     </fieldset>
   );

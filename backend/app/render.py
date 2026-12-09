@@ -3,9 +3,11 @@
 The input is an edit plan: the pieces of clips in order (which part of which
 clip, and how fast; see pieces.py), and one transition for each join between
 two pieces. Everything happens in a single FFmpeg run:
-  1. each piece is read from its start time, sped up or slowed down, fitted
-     inside 1080x1920 (scaled and padded with black, never stretched), set to
-     30 fps, and cut to its length;
+  1. each piece is read from its start time, sped up or slowed down, made
+     1080x1920 (never stretched): "fit" scales it inside and pads with black,
+     "fill" zooms until it covers the screen and cuts off the rest, keeping
+     the left, centre or right part in view; then set to 30 fps and cut to
+     its length;
   2. pictures become still clips of PICTURE_SECONDS;
   3. clips without sound get silence, so sound and picture stay in step;
   4. neighbouring clips are joined with an xfade transition (sound is blended
@@ -13,7 +15,8 @@ two pieces. Everything happens in a single FFmpeg run:
   5. any text items are drawn on top (see text.py);
   6. any background music is mixed under the clips' sound, quieter, and
      pushed down further while someone talks ("ducking");
-  7. the result is encoded as H.264 video + AAC audio in an MP4.
+  7. the result is encoded as H.264 video + AAC audio in an MP4, at the
+     chosen file size (QUALITIES: smaller files are less sharp).
 """
 
 import shutil
@@ -43,6 +46,23 @@ DUCK_RATIO = 8  # how strongly the music is pushed down while someone talks
 DUCK_ATTACK_MS = 20  # how fast the music dips when someone starts talking
 DUCK_RELEASE_MS = 300  # how fast it comes back up after they stop
 
+# How a piece fills the tall screen: "fit" = whole picture with black bars,
+# "fill" = zoomed in to cover the screen, the extra cut off. Never stretched.
+FITS = ["fit", "fill"]
+DEFAULT_FIT = "fit"
+# When filling, which part of the picture stays in view (the crop's x position).
+KEEPS = {"left": "0", "centre": "(iw-ow)/2", "right": "iw-ow"}
+DEFAULT_KEEP = "centre"
+
+# File size: H.264 quality (CRF: higher = smaller file, less sharp) and the
+# sound's bitrate. Every choice is still 1080x1920, 30 fps, H.264 + AAC.
+QUALITIES = {
+    "best": {"crf": 20, "audio": "160k"},
+    "smaller": {"crf": 26, "audio": "128k"},
+    "smallest": {"crf": 32, "audio": "96k"},
+}
+DEFAULT_QUALITY = "best"
+
 
 class RenderError(Exception):
     """FFmpeg could not make the video."""
@@ -58,6 +78,8 @@ class Clip:
     has_audio: bool
     start: float = 0.0  # where the piece starts inside the clip (seconds)
     speed: float = 1.0  # 0.5 = slow motion, 2 = twice as fast (pictures: always 1)
+    fit: str = DEFAULT_FIT  # one of FITS
+    keep: str = DEFAULT_KEEP  # one of KEEPS (only used when filling)
 
     @property
     def source_seconds(self) -> float:
@@ -75,6 +97,15 @@ def check_music_level(level: str) -> None:
     """Raise ValueError, with a message for the user, if the music level is unknown."""
     if level not in MUSIC_LEVELS:
         raise ValueError(f"Music volume can only be: {', '.join(MUSIC_LEVELS)}.")
+
+
+def check_looks(clips: Sequence[Clip], quality: str) -> None:
+    """Raise ValueError if a piece's fit or keep, or the file size, is unknown."""
+    for clip in clips:
+        if clip.fit not in FITS or clip.keep not in KEEPS:
+            raise ValueError("Each piece must fit or fill, keeping the left, centre or right.")
+    if quality not in QUALITIES:
+        raise ValueError("Please choose a file size: Best, Smaller or Smallest.")
 
 
 def check_plan(clip_count: int, transitions: list[str]) -> None:
@@ -136,9 +167,19 @@ def _prepare(i: int, clip: Clip) -> list[str]:
     # Start the piece's clock at 0; a speed other than 1 stretches or squeezes it.
     clock = "setpts=PTS-STARTPTS" if clip.speed == 1 else f"setpts=(PTS-STARTPTS)/{clip.speed:.6g}"
     tempo = "" if clip.speed == 1 else f"{_tempo(clip.speed)},"
+    if clip.fit == "fill":
+        # Zoom until both sides cover the screen, then cut out 1080x1920.
+        shape = (
+            f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,"
+            f"crop={WIDTH}:{HEIGHT}:{KEEPS[clip.keep]}:(ih-oh)/2"
+        )
+    else:
+        shape = (
+            f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
+            f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=black"
+        )
     video = (
-        f"[{i}:v]{clock},scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
-        f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,"
+        f"[{i}:v]{clock},{shape},setsar=1,"
         f"fps={FPS},format=yuv420p,"
         # If the picture track ends early, hold the last frame; then cut to length.
         f"tpad=stop_mode=clone:stop_duration={seconds},"
@@ -251,10 +292,13 @@ def build_command(
     output: Path,
     texts: Sequence[TextItem] = (),
     music: Music | None = None,
+    quality: str = DEFAULT_QUALITY,
 ) -> list[str]:
     """The full FFmpeg command for this edit plan. With texts, FFmpeg must run
     in a folder holding the font and the text files (render() sets this up)."""
+    check_looks(clips, quality)
     filters, video, audio, length = _join(clips, transitions)
+    size = QUALITIES[quality]
 
     if texts:
         filters.append(f"[{video}]{','.join(text_filters(list(texts)))}[vtext]")
@@ -276,9 +320,9 @@ def build_command(
         "-map", f"[{video}]", "-map", f"[{audio}]",
         # Never longer than planned, even if a file lied about its length.
         "-t", f"{length:.3f}",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", str(size["crf"]),
         "-pix_fmt", "yuv420p", "-r", str(FPS),
-        "-c:a", "aac", "-b:a", "160k", "-ar", str(SAMPLE_RATE), "-ac", "2",
+        "-c:a", "aac", "-b:a", size["audio"], "-ar", str(SAMPLE_RATE), "-ac", "2",
         "-movflags", "+faststart",  # lets a browser start playing at once
         "-f", "mp4", str(output),
     ]
@@ -291,6 +335,7 @@ def render(
     on_progress: Callable[[float], None] = lambda fraction: None,
     texts: Sequence[TextItem] = (),
     music: Music | None = None,
+    quality: str = DEFAULT_QUALITY,
 ) -> None:
     """Make the video at `output`. Reports progress from 0 to 1.
     Raises RenderError if FFmpeg fails; no half-made file is left behind."""
@@ -311,7 +356,7 @@ def render(
             shutil.copyfile(FONT_FILE, Path(workdir) / "font.ttf")
             for name, words in text_files(list(texts)).items():
                 (Path(workdir) / name).write_text(words, encoding="utf-8")
-        command = build_command(clips, transitions, output.resolve(), texts, music)
+        command = build_command(clips, transitions, output.resolve(), texts, music, quality)
         # Give FFmpeg its filter graph in a file: with many captions it can be
         # longer than Windows allows for a whole command (about 32,000 characters).
         # (-filter_complex_script works on both FFmpeg 5.1 in Docker and newer.)

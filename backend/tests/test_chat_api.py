@@ -22,7 +22,7 @@ def edit(**settings) -> AiEdit:
     """Claude's answer: nothing changes unless given."""
     answer = dict(
         reply="Done!", clip_order=None, pieces=None, transition=None, texts=None, music=None,
-        remove_music=False, caption_style=None, action="none",
+        remove_music=False, caption_style=None, quality=None, action="none",
     )
     answer.update(settings)
     return AiEdit(**answer)
