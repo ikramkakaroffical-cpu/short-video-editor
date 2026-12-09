@@ -16,6 +16,10 @@ from anthropic import (
 )
 from pydantic import BaseModel
 
+from app.media import PICTURE_SECONDS
+from app.pieces import (
+    MAX_PIECES, MAX_SPEED, MAX_VIDEO_SECONDS, MIN_PIECE_SECONDS, MIN_SPEED, Piece,
+)
 from app.render import MUSIC_LEVELS, TRANSITION_SECONDS, TRANSITIONS
 from app.text import MAX_TEXT_CHARS, MAX_TEXT_ITEMS, TextItem
 from app.uploads import Upload
@@ -47,6 +51,8 @@ class CurrentSettings(BaseModel):
     """What the page shows now, so Claude can change only what the user asks."""
 
     transition: str = "fade"
+    # The pieces of clips the video uses, in order; None = whole clips in list order.
+    pieces: list[Piece] | None = None
     texts: list[TextItem] = []
     music: CurrentMusic | None = None
     caption_style: str = "clean"
@@ -63,6 +69,13 @@ class AiText(BaseModel):
     end: float | None  # None means until the end of the video
 
 
+class AiPiece(BaseModel):
+    clip: str
+    start: float  # seconds inside the clip
+    end: float | None  # seconds inside the clip; None means until the clip ends
+    speed: float
+
+
 class AiMusic(BaseModel):
     id: str
     volume: Volume
@@ -73,6 +86,7 @@ class AiEdit(BaseModel):
 
     reply: str
     clip_order: list[str] | None
+    pieces: list[AiPiece] | None  # [] goes back to whole clips
     transition: Transition | None
     texts: list[AiText] | None  # [] removes all text
     music: AiMusic | None
@@ -165,6 +179,19 @@ def build_system_prompt(
         for t in current.texts
     ) or "- (none)"
     music = f"{current.music.id} at {current.music.volume}" if current.music else "no music"
+    names = {f.id: clean_name(f.name) for f in clips}
+
+    def piece_line(number: int, piece: Piece) -> str:
+        end = "the end" if piece.end is None else f"{piece.end:g} s"
+        return (f'  {number}. clip {piece.clip} ("{names.get(piece.clip, "?")}") '
+                f"from {piece.start:g} s to {end}, speed {piece.speed:g}x")
+
+    if current.pieces:
+        pieces = "pieces, in this order:\n" + "\n".join(
+            piece_line(n, piece) for n, piece in enumerate(current.pieces, start=1)
+        )
+    else:
+        pieces = "whole clips, in the order above (not cut)"
 
     return f"""You are the friendly video buddy inside a short video app for TikTok, Reels and
 YouTube Shorts. The user tells you in normal words how their video should look. You answer
@@ -193,16 +220,36 @@ How you talk:
 - Reply in the language the user writes in.
 
 What you can change:
-- clip_order: the order of the clips and pictures. It must contain EVERY clip and picture id
-  below exactly once. Never leave one out and never add music ids. Null keeps the order.
+- clip_order: the order of the clips and pictures in the file list. It must contain EVERY
+  clip and picture id below exactly once. Never leave one out and never add music ids.
+  While the video uses whole clips, this is also the video's order. Null keeps the order.
+- pieces: which parts of the clips the video uses, in order, and how fast. Use them to cut.
+  Each piece: clip (a clip or picture id below), start and end (seconds INSIDE that clip,
+  like the times under "What happens"; end null = until the clip ends), and speed (1 =
+  normal, 0.5 = slow motion, 2 = twice as fast; from {MIN_SPEED:g} to {MAX_SPEED:g}). A picture is a still
+  clip of {PICTURE_SECONDS:g} s: a piece of it from 0 to 2 shows it for 2 s; its speed is always 1.
+  - Trim: "cut the first 3 seconds" = one piece from 3 to null. "keep 0:05 to 0:12" = 5 to 12.
+  - Remove a middle part: two pieces of the same clip, one before it and one after it.
+  - Split and reuse: pieces of the same clip in different places.
+  - Each piece lasts (end - start) / speed seconds in the video. Each join with a transition
+    other than "none" takes off {TRANSITION_SECONDS:g} s (never more than half of either piece).
+  - "Make it 30 seconds": choose pieces so the video is that long (within about a second),
+    keeping the best parts. "A 20-second highlight": pick the best moments from "What
+    happens" and "Words said". Use the word times so nobody is cut off mid-sentence.
+  - Rules: at most {MAX_PIECES} pieces, each at least {MIN_PIECE_SECONDS:g} s long, times inside the clip,
+    the whole video at most {MAX_VIDEO_SECONDS:g} s. A clip can be left out of the video
+    (it stays in the file list).
+  - Send the full new list, including the pieces you keep. [] goes back to whole clips.
+    Null keeps the current pieces. While pieces are set, they decide the video's order:
+    to reorder, send the pieces in the new order (clip_order only orders the file list).
 - transition: one style used between every two clips: {", ".join(TRANSITIONS)}.
   "none" is a straight cut. Each other transition overlaps the clips by {TRANSITION_SECONDS:g} s.
   Null keeps the current one.
 - texts: ALL the text shown on the video (up to {MAX_TEXT_ITEMS} items, each up to
   {MAX_TEXT_CHARS} characters, no emojis). Styles: bold = big white words with a black
   outline in the middle; clean = white words on a dark bar at the bottom; highlight = dark
-  words on a yellow box at the top. start and end are seconds of the finished video
-  (end null = until the end). When you change texts, send the full new list, including
+  words on a yellow box at the top. start and end are seconds of the finished video, after
+  cutting (end null = until the end). When you change texts, send the full new list, including
   the current texts you want to keep. [] removes all text. Null keeps the current texts.
 - music: one of the music ids below, with volume {", ".join(MUSIC_LEVELS)} (medium if
   the user doesn't say). It always plays quieter than the voices. Set remove_music to true
@@ -214,6 +261,8 @@ What happens next (action):
 - "find_captions" when the user asks for captions or subtitles from what is said in the
   video. The app listens to the voices on this computer and writes the words; the user
   checks them, then asks you to make the video. Never type spoken words into texts yourself.
+  Captions belong to the pieces they were found for: after a new cut they are left out
+  until the words are found again, so offer to find them again.
 - "none" for questions, small talk, or when you need to ask the user something first.
 If there are no clips yet, use "none" and ask the user to upload some.
 
@@ -226,7 +275,8 @@ What you know about the clips:
 - They come from pictures every few seconds, so small details can be missed. If you are not
   sure, say so kindly. Never make up things that are not in them.
 - Talk about times inside a clip in a friendly way ("near the start of the beach clip").
-  You can't cut clips yet: whole clips are always used.
+  The times under "What happens" and "Words said" are times inside that clip: use them for
+  the start and end of pieces.
 If there is no music file yet and music comes up, say they can add a song (MP3, WAV or M4A)
 on the right, and you'll put it under the video. Never say music isn't possible.
 
@@ -239,6 +289,7 @@ Music:
 
 Current settings:
 - transition: {current.transition}
+- the video uses: {pieces}
 - texts:
 {texts}
 - music: {music}

@@ -21,7 +21,7 @@ KEY = "sk-ant-test-key-1234567890"
 def edit(**settings) -> AiEdit:
     """Claude's answer: nothing changes unless given."""
     answer = dict(
-        reply="Done!", clip_order=None, transition=None, texts=None, music=None,
+        reply="Done!", clip_order=None, pieces=None, transition=None, texts=None, music=None,
         remove_music=False, caption_style=None, action="none",
     )
     answer.update(settings)
