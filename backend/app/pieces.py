@@ -82,7 +82,8 @@ def check_pieces(pieces: list[Piece], uploads: dict[str, Upload]) -> list[Piece]
         upload = uploads.get(piece.clip)
         if upload is None or upload.kind not in ("video", "picture"):
             raise ValueError(CLIP_MISSING_MESSAGE)
-        name = f'Piece {number} ("{upload.name[:60]}")'
+        shown = "".join(ch for ch in upload.name if ch.isprintable())[:60]
+        name = f'Piece {number} ("{shown}")'
         length = clip_length(upload)
         end = length if piece.end is None else piece.end
         speed = 1.0 if upload.kind == "picture" else piece.speed

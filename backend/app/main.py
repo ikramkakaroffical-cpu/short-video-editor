@@ -393,13 +393,16 @@ def create_app(
         found = {u.id: u for u in uploads.list() if u.kind != "music"}
         checked = check_pieces(pieces, found)
         clips = []
+        sound: dict[str, bool] = {}  # each clip is checked for sound once, however many pieces
         for piece in checked:
             upload, path = find_upload(piece.clip, {"video", "picture"}, CLIP_MISSING_MESSAGE)
+            if piece.clip not in sound:
+                sound[piece.clip] = listen and upload.kind == "video" and has_audio(path)
             clips.append(Clip(
                 path=path,
                 kind=upload.kind,
                 seconds=piece_seconds(piece),
-                has_audio=listen and upload.kind == "video" and has_audio(path),
+                has_audio=sound[piece.clip],
                 start=piece.start,
                 speed=piece.speed,
             ))
@@ -504,7 +507,10 @@ def create_app(
             current_seconds = check_cut(current.pieces, clip_ids, current.transition)[1]
         except (ValueError, HTTPException):
             current.pieces = None
-            current_seconds = check_cut(None, clip_ids, current.transition)[1]
+            try:
+                current_seconds = check_cut(None, clip_ids, current.transition)[1]
+            except (ValueError, HTTPException):  # e.g. a clip's file vanished
+                current_seconds = 0.0
 
         history = body.messages[-MAX_HISTORY:]
         while history[0].role != "user":  # Claude's conversation must start with the user

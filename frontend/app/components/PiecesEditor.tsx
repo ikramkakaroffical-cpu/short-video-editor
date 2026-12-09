@@ -13,6 +13,11 @@ export type PieceRow = { key: string; clip: string; from: string; to: string; sp
 
 let nextKey = 0;
 
+// A time a hair past the end of a clip (from rounding) counts as the end, as
+// in the backend (END_SLACK in backend/app/pieces.py), so captions found for
+// these pieces are known to still fit.
+const END_SLACK = 0.05;
+
 /** Rows for the given pieces (e.g. from the chat). */
 export function pieceRowsFrom(pieces: Piece[]): PieceRow[] {
   return pieces.map((p) => ({
@@ -45,11 +50,13 @@ export function newPieceRow(clip: UploadedFile): PieceRow {
 export function toPieces(rows: PieceRow[], clips: UploadedFile[]): Piece[] {
   return rows.map((row, i) => {
     const clip = clips.find((c) => c.id === row.clip);
+    const length = clip?.seconds ?? 0;
     const start = row.from.trim() === "" ? 0 : Number(row.from);
-    const end = row.to.trim() === "" ? (clip?.seconds ?? 0) : Number(row.to);
+    let end = row.to.trim() === "" ? length : Number(row.to);
     if (!Number.isFinite(start) || !Number.isFinite(end)) {
       throw new Error(`Piece ${i + 1}: times must be seconds, like 2 or 3.5.`);
     }
+    if (clip && end > length && end <= length + END_SLACK) end = length;
     return { clip: row.clip, start, end, speed: clip?.kind === "picture" ? 1 : row.speed };
   });
 }

@@ -1463,3 +1463,62 @@ describe("cut clips into pieces", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Captions will be left out");
   });
 });
+
+describe("cut clips: review fixes", () => {
+  const ODD: UploadedFile = { ...CLIP, id: "999999999999", name: "odd.mp4", seconds: 12.345678 };
+
+  it("captions found after a chat cut still fit, even when the clip's length isn't round", async () => {
+    const cut = [{ clip: ODD.id, start: 3, end: 12.345678, speed: 1 }];
+    const found: CaptionJobAnswer = {
+      state: "done", progress: 1, message: null, language: "en",
+      captions: [{ text: "Hello everyone.", start: 0, end: 1.4 }],
+      clips: [ODD.id], pieces: cut, transitions: [], // as the backend gives them back
+    };
+    fakeBackend([ODD], {
+      chat: [chatReply({
+        edit: {
+          clip_order: null, transition: null, texts: null, music: null,
+          remove_music: false, caption_style: null, pieces: cut,
+        },
+        action: "find_captions",
+      })],
+      captionJobs: [CAPTIONS_IDLE, found],
+    });
+    render(<MainScreen keyHint="…abcd" onChangeKey={() => {}} />);
+    await screen.findByText("odd.mp4");
+    await userEvent.type(screen.getByLabelText("Message"), "cut the first 3 seconds and add captions");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByLabelText("Caption 1", {}, { timeout: 4000 })).toHaveValue("Hello everyone.");
+    expect(screen.queryByText(/Your clips changed/)).toBeNull();
+  });
+
+  it("the strip above the files shows the cut video's length", async () => {
+    fakeBackend([CLIP]);
+    render(<UploadPanel />);
+    await openTab("Pieces");
+    const from = screen.getByLabelText("Piece 1 starts at (seconds in the clip)");
+    await userEvent.clear(from);
+    await userEvent.type(from, "4");
+    expect(screen.getByText(/of 1:30 used/)).toHaveTextContent("Cut video 0:08 · 0:12 of 1:30 used");
+    await userEvent.click(screen.getByRole("button", { name: "Use whole clips" }));
+    expect(screen.getByText(/of 1:30 used/)).toHaveTextContent(/^0:12 of 1:30 used$/);
+  });
+
+  it("tells the chat when the user goes back to whole clips", async () => {
+    const { fetchMock } = fakeBackend([CLIP], { chat: [chatReply(), chatReply()] });
+    render(<MainScreen keyHint="…abcd" onChangeKey={() => {}} />);
+    await screen.findByText("beach.mp4");
+    await openTab("Pieces");
+    await userEvent.click(screen.getByRole("button", { name: "+ Add piece" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove piece 2" }));
+    // The cut now looks just like the whole clip; going back must still be told.
+    await userEvent.click(screen.getByRole("button", { name: "Use whole clips" }));
+    await userEvent.type(screen.getByLabelText("Message"), "hi");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.filter(([url]) => url === "/api/chat")).toHaveLength(1)
+    );
+    const [, init] = fetchMock.mock.calls.find(([url]) => url === "/api/chat")!;
+    expect(JSON.parse((init as RequestInit).body as string).current.pieces).toBeNull();
+  });
+});

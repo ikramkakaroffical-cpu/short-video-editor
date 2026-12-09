@@ -67,8 +67,9 @@ type Props = {
   onBusyChange: (busy: boolean) => void;
   order?: ChatOrder | null; // the chat's latest order, already in the new clip order
   onSettingsChange?: (settings: ChatSettings) => void;
-  // The pieces the video uses now, and whether they were cut (for the timeline).
-  onPiecesChange?: (pieces: Piece[], cut: boolean) => void;
+  // The pieces the video uses now, whether they were cut, and the video's length
+  // (for the timeline).
+  onPiecesChange?: (pieces: Piece[], cut: boolean, seconds: number) => void;
 };
 
 // The settings a video is made from (besides the captions).
@@ -169,10 +170,10 @@ export default function MakeVideoBar({
   // Tell the file list which pieces the video uses (for the timeline).
   const pieceKey = clipsKey(plan);
   useEffect(() => {
-    onPiecesChange?.(plan.pieces, pieceRows !== null);
+    onPiecesChange?.(plan.pieces, pieceRows !== null, length);
     // pieceKey stands for plan.pieces.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pieceKey, pieceRows !== null, onPiecesChange]);
+  }, [pieceKey, pieceRows !== null, length, onPiecesChange]);
 
   // After a page refresh, pick up work still in progress, and the newest
   // finished video (offered with Watch video, not opened by itself).
@@ -250,7 +251,8 @@ export default function MakeVideoBar({
     });
     // pieceKey stands for the pieces.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pieceKey, transition, textRows, songId, musicLevel, captionStyle, captionsReady, onSettingsChange]);
+  }, [pieceKey, pieceRows !== null, transition, textRows, songId, musicLevel, captionStyle,
+    captionsReady, onSettingsChange]);
 
   // An order from the chat, followed once: show its settings, then make the
   // video or find the words with them.

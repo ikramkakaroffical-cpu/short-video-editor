@@ -461,3 +461,42 @@ def test_live_claude_cuts_clips(tmp_path, media):
     total = sum((p["end"] - p["start"]) / p["speed"] for p in shorter["edit"]["pieces"])
     transitions = 0.5 * (len(shorter["edit"]["pieces"]) - 1)  # with the default fade
     assert total - transitions == pytest.approx(10, abs=1.5)
+
+
+# ----- Review fixes -----
+
+
+@needs_ffmpeg
+def test_cut_video_with_fades_slow_motion_music_and_text(colours, media, tmp_path):
+    from app.render import Music
+    from app.text import TextItem
+    output = tmp_path / "out.mp4"
+    plan = [piece(colours, 0.0, 1.0), piece(colours, 2.0, 2.0, speed=0.5),
+            piece(colours, 4.0, 0.25), piece(colours, 5.0, 1.0, speed=2.0)]
+    transitions = ["fade", "dissolve", "fade"]
+    expected = total_seconds(plan, transitions)
+    texts = [TextItem(text="Hi", style="bold", start=0, end=expected)]
+    render(plan, transitions, output, texts=texts, music=Music(media["music_tone"], "loud"))
+    assert facts(output)["seconds"] == pytest.approx(expected, abs=0.15)
+    assert facts(output)["sound"] == pytest.approx(expected, abs=0.15)
+    assert colour_at(output, 1.5) == "blue"  # the slow piece
+
+
+@needs_ffmpeg
+def test_each_clip_is_checked_for_sound_once(app, media, monkeypatch):
+    from app import main as main_module
+    clip = upload(app, media["wide_with_sound"])
+    asked = []
+    real = main_module.has_audio
+    monkeypatch.setattr(main_module, "has_audio", lambda path: asked.append(path) or real(path))
+    pieces = [{"clip": clip, "start": 0, "end": 0.5}, {"clip": clip, "start": 1}]
+    assert app.post("/api/video", json={"pieces": pieces, "transitions": ["none"]}).status_code == 202
+    wait_for(app, "/api/video")
+    assert len(asked) == 1
+
+
+def test_odd_characters_in_a_name_are_left_out_of_messages():
+    odd = CLIP.model_copy(update={"name": "beach\n\u202emp4.mp4"})
+    with pytest.raises(ValueError) as error:
+        check_pieces([Piece(clip=CLIP.id, start=20)], {CLIP.id: odd})
+    assert str(error.value).startswith('Piece 1 ("beachmp4.mp4")')

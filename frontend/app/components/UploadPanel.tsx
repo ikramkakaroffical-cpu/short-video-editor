@@ -179,9 +179,11 @@ export default function UploadPanel({ order = null, onSettingsChange }: Props) {
   const [barOrder, setBarOrder] = useState<ChatOrder | null>(null); // passed on after reordering
   const followedOrder = useRef(0); // each order is followed once
   // The pieces the video uses (from the settings below), and whether they were cut.
-  const [pieces, setPieces] = useState<{ pieces: Piece[]; cut: boolean } | null>(null);
+  const [pieces, setPieces] = useState<{ pieces: Piece[]; cut: boolean; seconds: number } | null>(
+    null
+  );
   const onPiecesChange = useCallback(
-    (used: Piece[], cut: boolean) => setPieces({ pieces: used, cut }),
+    (used: Piece[], cut: boolean, seconds: number) => setPieces({ pieces: used, cut, seconds }),
     []
   );
   const cut = pieces?.cut ?? false;
@@ -395,6 +397,7 @@ export default function UploadPanel({ order = null, onSettingsChange }: Props) {
         <Timeline
           clips={clips}
           pieces={pieces?.pieces}
+          cutSeconds={cut ? pieces?.seconds : undefined}
           usedSeconds={list.clip_seconds}
           maxSeconds={list.max_clip_seconds}
         />

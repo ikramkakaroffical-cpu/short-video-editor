@@ -235,7 +235,9 @@ What you can change:
     other than "none" takes off {TRANSITION_SECONDS:g} s (never more than half of either piece).
   - "Make it 30 seconds": choose pieces so the video is that long (within about a second),
     keeping the best parts. Fit a length by choosing and trimming pieces, not by changing
-    speed: only change speed when the user asks for slow motion or faster. "A 20-second highlight": pick the best moments from "What
+    speed: only change speed when the user asks for slow motion or faster.
+  - When a cut makes the video shorter, check the current texts: any text that would start
+    after the new end must be moved or removed, so send the full new texts list too. "A 20-second highlight": pick the best moments from "What
     happens" and "Words said". Use the word times so nobody is cut off mid-sentence.
   - Rules: at most {MAX_PIECES} pieces, each at least {MIN_PIECE_SECONDS:g} s long, times inside the clip,
     the whole video at most {MAX_VIDEO_SECONDS:g} s. A clip can be left out of the video

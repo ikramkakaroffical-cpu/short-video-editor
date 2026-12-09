@@ -8,11 +8,12 @@ import { formatDuration } from "@/lib/format";
 type Props = {
   clips: UploadedFile[]; // clips and pictures, in order
   pieces?: Piece[]; // the pieces the video uses; whole clips if not given
-  usedSeconds: number;
+  cutSeconds?: number; // the cut video's length, when the clips are cut
+  usedSeconds: number; // clips and pictures uploaded
   maxSeconds: number;
 };
 
-export default function Timeline({ clips, pieces, usedSeconds, maxSeconds }: Props) {
+export default function Timeline({ clips, pieces, cutSeconds, usedSeconds, maxSeconds }: Props) {
   const blocks = pieces
     ? pieces.flatMap((piece, i) => {
         const clip = clips.find((c) => c.id === piece.clip);
@@ -40,6 +41,7 @@ export default function Timeline({ clips, pieces, usedSeconds, maxSeconds }: Pro
         ))}
       </div>
       <p className="timeline-caption">
+        {cutSeconds !== undefined && `Cut video ${formatDuration(Math.floor(cutSeconds))} · `}
         {formatDuration(usedSeconds)} of {formatDuration(maxSeconds)} used
       </p>
     </div>
