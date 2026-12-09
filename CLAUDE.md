@@ -31,6 +31,7 @@ Done and merged into `main` (one PR each):
 | NOED-12 | Step 10: the chat sees your clips (timed summaries from still pictures + words found on the PC) | #15 |
 | NOED-13 | Step 11: cut clips any way (pieces: clip, from, to, speed; the Pieces tab; the chat cuts) | #16 |
 | NOED-14 | Step 12: size and quality (fit or fill per piece, keep left/centre/right in view, file size Best/Smaller/Smallest) | #17 |
+| — | Redesign: dark navy with subtle frosted glass, glass buttons, bigger text (asked by the user; no Jira issue) | #18 |
 
 Every planned step (NOED-2 to NOED-14) is built. New work comes from the user (a new Jira issue, or a request in the chat).
 
@@ -53,7 +54,8 @@ NOED-1 is the project summary, not a build step. There is no NOED-8. The full Ji
 13. **PR #15 (NOED-12):** the chat sees your clips, built in autonomous mode (Ralph loop). Each clip and picture is looked at once in the background at upload (still pictures + words found on the PC -> Claude writes a timed summary, saved next to the upload); every chat message includes the summaries. The real app was tested both ways on a separate data folder (`DATA_DIR=.ralph/testdata`), so the user's own clips were not sent to Claude while they were away.
 14. **PR #16 (NOED-13):** cut clips any way, built in autonomous mode. The edit plan is pieces of clips (clip, from, to, speed); the backend checks every piece and the finished length; FFmpeg reads each piece from its start and changes its speed; captions are found for the cut video; the chat answers with pieces (trim, remove a middle part, reuse, slow motion, "make it 30 seconds", highlights from what it saw and heard); a Pieces tab shows and fixes them by hand. The user's own container was running on `data/` during the loop: it was left alone, and the real app was tested on other ports with the test folders (see Working notes).
 15. **PR #17 (NOED-14):** size and quality, built in autonomous mode after the user answered the open questions (fit by default, look at clips again for "where", File size in the bottom bar, fit/fill on each piece card). Each piece fits (black bars) or fills (zoomed, cropped, never stretched) keeping the left, centre or right in view; a File size menu (Best / Smaller / Smallest); the chat sets both; clip summaries note where the main subject is, so "keep me in the picture" picks the side. Tested both ways on test folders and in a real Edge window.
-16. **Next:** nothing planned; wait for the user.
+16. **PR #18 (no Jira, asked by the user):** redesign to a clean dark navy look with subtle frosted glass and glass buttons, text about 10% bigger (see "Color Scheme"). Only `globals.css` changed; checked with before/after screenshots in a real Edge window.
+17. **Next:** nothing planned; wait for the user.
 
 ### What the user sees
 
