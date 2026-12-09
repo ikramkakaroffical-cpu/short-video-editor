@@ -9,6 +9,7 @@ This guide explains everything the app can do. To install it and make your first
 - [Using the chat](#using-the-chat)
 - [The chat sees your clips](#the-chat-sees-your-clips)
 - [Cutting clips](#cutting-clips)
+- [Fill the screen and file size](#fill-the-screen-and-file-size)
 - [Making a video](#making-a-video)
 - [If something goes wrong](#if-something-goes-wrong)
 - [Credits](#credits)
@@ -81,7 +82,7 @@ The chat knows what happens in each clip, not just its name and length. So you c
 How it works:
 
 1. When you add a clip or picture, the app looks at it once, in the background (you can keep working). It takes small still pictures from the clip, one every half second (one for a picture; a clip longer than 50 seconds gets 100 pictures spread over it, which is the most Claude takes at once), and finds the words people say, on your PC.
-2. Claude looks at those pictures and words once and writes a short timed summary, for example "0:00-0:03 beach wide shot, 0:04 dog jumps into the water, 0:06 person laughs at the camera". It is saved next to the upload (`data/uploads/<id>.summary.json`), so it is made only once (unless an update takes more pictures) and chatting stays fast.
+2. Claude looks at those pictures and words once and writes a short timed summary, for example "0:00-0:03 beach wide shot, 0:04 dog jumps into the water (on the right), 0:06 person laughs at the camera". It also notes where the main person or thing is in the picture (left, centre or right), so the chat can keep them in view when it fills the screen (see [Fill the screen and file size](#fill-the-screen-and-file-size)). It is saved next to the upload (`data/uploads/<id>.summary.json`), so it is made only once (unless an update changes how clips are looked at) and chatting stays fast.
 3. Every chat message includes these summaries and the words said, with their times.
 
 Under each clip in **Your files** you see how it is going:
@@ -97,7 +98,7 @@ Good to know:
 - **Cost:** about 4-5 US cents for a full 1 minute 30 seconds of clips, once; a picture is about 0.1 cent. Deleting and adding the same clip again looks at it again.
 - **Music** is not looked at.
 - It sees a picture every half second, so it catches quick actions like a sip or a jump, but something faster than that can still be missed. The times it saw ("0:04 dog jumps") are what it uses to cut clips for you (see [Cutting clips](#cutting-clips)).
-- Clips you added before this feature, or while the app was closed during looking, are looked at the next time the app starts. So are clips looked at by an older version with fewer pictures (one every 2 seconds).
+- Clips you added before this feature, or while the app was closed during looking, are looked at the next time the app starts. So are clips and pictures looked at by an older version (with fewer pictures, or before it noted where things are in the picture), once. If that fails (for example no internet), the old summary is kept and it tries again at the next start.
 - **After updating the app**, reload its page in your browser. A page left open from before keeps the old buttons and can't use new features (for example, the chat's cuts would not be applied). If you forget, a blue note at the top says **"The app was updated. Please reload this page"**, with a **Reload** button.
 
 ## Cutting clips
@@ -127,6 +128,39 @@ The chat uses what it saw and heard in your clips (see [The chat sees your clips
 Rules: at most 30 pieces, each at least 0.2 seconds long, times inside the clip, and the finished video at most 1 minute 30 seconds (slow motion makes a piece longer).
 
 After a cut, captions found earlier no longer fit: find the words again (the chat can do it: "add captions"). Text times are seconds of the cut video. Music is cut to the new length.
+
+## Fill the screen and file size
+
+**Fit or fill.** A wide clip (filmed sideways) doesn't match the tall phone screen. Each piece can:
+
+| Choice | What you see |
+|---|---|
+| **Fit (black bars)** (the usual) | The whole picture, with black bars above and below |
+| **Fill (zoom in)** | Zoomed in until the screen is full, no black bars. The sides of a wide clip are cut off (the top and bottom of a very tall one) |
+
+Nothing is ever stretched. When a piece fills the screen, choose which part stays in view: **Keep left**, **Keep centre** or **Keep right**. A clip filmed upright already fills the screen, so Fill changes little there.
+
+Set it on each piece card in the **Pieces** tab (the second line of the card), or ask the chat:
+
+| You say | What happens |
+|---|---|
+| "Fill the screen" / "no black bars" | Every piece is set to Fill, keeping the centre |
+| "Keep me in the picture" / "keep the dog in view" | Fill, keeping the side where the chat saw you (or the dog) |
+| "Only zoom in on the beach clip" | Fill for that clip's pieces only |
+
+The chat knows where people and things are because the app noted it when it looked at your clips (see [The chat sees your clips](#the-chat-sees-your-clips)). If the person moves across the picture, one side can't follow them: pick the side where they are most of the time, or cut the clip into pieces and give each piece its own side.
+
+Changing Fit or Fill counts as changing the pieces, so the strip above the files says "Cut video" even if no times changed. It doesn't change the sound, so captions you found still fit.
+
+**File size.** Next to **Make video**, **File size** has:
+
+| Choice | When to use it |
+|---|---|
+| **Best** (the usual) | The sharpest video, the biggest file |
+| **Smaller** | A clearly smaller file, a little less sharp |
+| **Smallest** | The smallest file (for example to send on WhatsApp or over a slow connection); less sharp, especially with lots of movement |
+
+Every choice is still the same tall 1080 × 1920 MP4. How much smaller a file gets depends on the clip: busy clips with lots of movement shrink the most. You can also ask the chat: "make the file small for WhatsApp".
 
 ## Making a video
 
@@ -168,7 +202,7 @@ You can also do everything by hand. The settings for your video are in five tabs
    - The music plays under your clips' own sound and is always quieter than the voices.
    - It dips automatically while someone talks, and comes back up in the pauses.
    - If the song is shorter than the video it starts again from the beginning; it fades out over the last 2 seconds.
-6. **Click "Make video".** A progress bar shows how far it has got. Short videos usually take a few seconds.
+6. **Pick a file size (optional)** next to **Make video**: Best, Smaller or Smallest (see [Fill the screen and file size](#fill-the-screen-and-file-size)), then **click "Make video"**. A progress bar shows how far it has got. Short videos usually take a few seconds.
 7. When it's ready, a player opens over the page with your video. Press play to watch it.
    - Click **Save video** to download it (it goes to your browser's Downloads folder, for example `video-20261206-153012.mp4`).
    - Click **Close** (or press Esc, or click outside the video) to go back to editing. **Watch video** in the bottom bar opens it again.
@@ -177,7 +211,7 @@ You can also do everything by hand. The settings for your video are in five tabs
 What you get:
 
 - One tall video in the Shorts shape: 1080 × 1920, ready for TikTok, Reels and YouTube Shorts.
-- Clips of other shapes are fitted inside with black bars, never stretched.
+- Clips of other shapes are fitted inside with black bars, or zoomed in to fill the screen if you choose **Fill**. Never stretched.
 - Each picture is shown for 3 seconds (or less, if you cut it shorter).
 - Each clip keeps its own sound, with your music (if you chose some) mixed underneath.
 

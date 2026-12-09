@@ -524,6 +524,8 @@ def create_app(
         current = body.current
         if current.transition not in TRANSITIONS:
             current.transition = "fade"
+        if current.quality not in QUALITIES:
+            current.quality = DEFAULT_QUALITY
 
         def check_cut(pieces: list[Piece] | None, order: list[str], transition: str):
             """Check what the video would use: `pieces`, or (None) whole clips in

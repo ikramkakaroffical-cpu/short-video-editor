@@ -738,6 +738,7 @@ progress {
 
 .make-row {
   display: flex;
+  flex-wrap: wrap; /* length, file size and Make video wrap on very narrow windows */
   align-items: center;
   justify-content: space-between;
   gap: var(--s4);
