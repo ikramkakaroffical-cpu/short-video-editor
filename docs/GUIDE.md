@@ -80,8 +80,8 @@ The chat knows what happens in each clip, not just its name and length. So you c
 
 How it works:
 
-1. When you add a clip or picture, the app looks at it once, in the background (you can keep working). It takes still pictures from the clip, about one every 2 seconds (one for a picture), and finds the words people say, on your PC.
-2. Claude looks at those pictures and words once and writes a short timed summary, for example "0:00-0:03 beach wide shot, 0:04 dog jumps into the water, 0:06 person laughs at the camera". It is saved next to the upload (`data/uploads/<id>.summary.json`), so it is never made twice and chatting stays fast.
+1. When you add a clip or picture, the app looks at it once, in the background (you can keep working). It takes small still pictures from the clip, one every half second (one for a picture; a clip longer than 50 seconds gets 100 pictures spread over it, which is the most Claude takes at once), and finds the words people say, on your PC.
+2. Claude looks at those pictures and words once and writes a short timed summary, for example "0:00-0:03 beach wide shot, 0:04 dog jumps into the water, 0:06 person laughs at the camera". It is saved next to the upload (`data/uploads/<id>.summary.json`), so it is made only once (unless an update takes more pictures) and chatting stays fast.
 3. Every chat message includes these summaries and the words said, with their times.
 
 Under each clip in **Your files** you see how it is going:
@@ -93,11 +93,12 @@ Under each clip in **Your files** you see how it is going:
 
 Good to know:
 
-- **What leaves your PC:** the still pictures (small, about 512 pixels) and the words found on your PC go to Anthropic (Claude). **The sound itself never leaves your PC.** The chat says this under the typing box too.
-- **Cost:** about 2-3 US cents for a full 1 minute 30 seconds of clips, once; a picture is about 0.1 cent. Deleting and adding the same clip again looks at it again.
+- **What leaves your PC:** the still pictures (small, about 384 pixels) and the words found on your PC go to Anthropic (Claude). **The sound itself never leaves your PC.** The chat says this under the typing box too.
+- **Cost:** about 4-5 US cents for a full 1 minute 30 seconds of clips, once; a picture is about 0.1 cent. Deleting and adding the same clip again looks at it again.
 - **Music** is not looked at.
-- It sees a picture every 2 seconds, so very quick moments can be missed. The times it saw ("0:04 dog jumps") are what it uses to cut clips for you (see [Cutting clips](#cutting-clips)).
-- Clips you added before this feature, or while the app was closed during looking, are looked at the next time the app starts.
+- It sees a picture every half second, so it catches quick actions like a sip or a jump, but something faster than that can still be missed. The times it saw ("0:04 dog jumps") are what it uses to cut clips for you (see [Cutting clips](#cutting-clips)).
+- Clips you added before this feature, or while the app was closed during looking, are looked at the next time the app starts. So are clips looked at by an older version with fewer pictures (one every 2 seconds).
+- **After updating the app**, reload its page in your browser. A page left open from before keeps the old buttons and can't use new features (for example, the chat's cuts would not be applied). If you forget, a blue note at the top says **"The app was updated. Please reload this page"**, with a **Reload** button.
 
 ## Cutting clips
 
@@ -197,6 +198,7 @@ Every finished video is also kept in `data/outputs/`, named by date and time, fo
 - **"Piece 1: times must be seconds, like 2 or 3.5."**: a from or to box has something that isn't a number.
 - **"These pieces would make your video … long. The limit is 1:30."**: cut some pieces, or speed them up (slow motion makes a video longer).
 - **"A video can have at most 30 pieces."**: remove some pieces.
+- **"The app was updated. Please reload this page to use the new version."**: the app was updated and restarted while the page was open. Click **Reload** (or press Ctrl+Shift+R).
 - **Port 8000 is busy** ("already in use"): another program, or an old copy of this app, is using the app's address. Stop that program, or run this app's stop script, then start again.
 
 - **"We couldn't hear any speech in your video"**: the clips have no talking (or it's too quiet), so no captions are added.

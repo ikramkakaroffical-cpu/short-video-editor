@@ -3,6 +3,7 @@ summary made once per upload (with a pretend Claude and speech model), shown
 on the page and given to the chat. Plus one live test with the real ones."""
 
 import io
+import json
 import logging
 import os
 import threading
@@ -53,9 +54,9 @@ def file_entry(client, upload_id):
 
 
 @needs_ffmpeg
-def test_a_clip_gives_one_small_picture_every_two_seconds(media, tmp_path):
+def test_a_clip_gives_one_small_picture_every_half_second(media, tmp_path):
     frames = take_frames(media["long_video"], "video", 50.0, tmp_path)
-    assert [at for at, _ in frames] == [i * 2.0 for i in range(25)]
+    assert [at for at, _ in frames] == [i * 0.5 for i in range(100)]
     picture = Image.open(io.BytesIO(frames[0][1]))
     assert picture.format == "JPEG"
     assert max(picture.size) <= clip_summary.FRAME_SIZE
@@ -64,14 +65,14 @@ def test_a_clip_gives_one_small_picture_every_two_seconds(media, tmp_path):
 @needs_ffmpeg
 def test_a_short_clip_still_gives_one_picture(media, tmp_path):
     frames = take_frames(media["video"], "video", 2.0, tmp_path)
-    assert [at for at, _ in frames] == [0.0]
+    assert [at for at, _ in frames] == [0.0, 0.5, 1.0, 1.5]
 
 
 @needs_ffmpeg
 def test_a_picture_upload_gives_a_single_picture(media, tmp_path):
     frames = take_frames(media["picture"], "picture", 3.0, tmp_path)
     assert len(frames) == 1
-    assert Image.open(io.BytesIO(frames[0][1])).size == (512, 384)  # 320x240, shape kept
+    assert Image.open(io.BytesIO(frames[0][1])).size == (384, 288)  # 320x240, shape kept
 
 
 @needs_ffmpeg
@@ -147,10 +148,10 @@ def test_describe_shows_moments_and_words_with_clock_times():
     assert describe(summary) == (
         "  Overview: A dog at the beach.\n"
         "  What happens:\n"
-        "    0:00-0:03 beach wide shot\n"
-        "    1:04 dog jumps into the water\n"
+        "    0:00-0:03.5 beach wide shot\n"
+        "    1:04.2 dog jumps into the water\n"
         "  Words said:\n"
-        '    0:01 "Look at him go!"'
+        '    0:01.2 "Look at him go!"'
     )
 
 
@@ -284,7 +285,7 @@ def test_pictures_and_silent_clips_are_not_listened_to(media, tmp_path):
         wait_until_seen(watcher)
     assert heard == []
     assert [c["kind"] for c in claude.calls] == ["picture", "video"]
-    assert [len(c["frames"]) for c in claude.calls] == [1, 1]
+    assert [len(c["frames"]) for c in claude.calls] == [1, 3]  # the clip is 1.5 s
     assert all(c["speech"] == [] for c in claude.calls)
 
 
@@ -426,7 +427,9 @@ def test_clips_not_looked_at_yet_are_looked_at_when_the_app_starts(media, tmp_pa
     with open(media["picture"], "rb") as f:
         temp = store.receive(f)
     seen_before = store.add(temp, "photo.png", "picture", 3.0)
-    store.save_summary(seen_before.id, ClipSummary(state="done", overview="seen").model_dump_json())
+    store.save_summary(seen_before.id, ClipSummary(
+        state="done", overview="seen", pictures_version=clip_summary.PICTURES_VERSION,
+    ).model_dump_json())
 
     client, watcher, claude = watching_app(tmp_path)
     with client:  # starting the app looks at what is missing
@@ -466,7 +469,7 @@ def test_every_chat_message_includes_what_happens_in_each_clip(media, tmp_path):
     beach = system.index(f"id {seen}")
     dog = system.index(f"id {unseen}")
     assert "What happens:\n    0:00 something happens" in system[beach:dog]
-    assert 'Words said:\n    0:00 "Hello there."' in system[beach:dog]
+    assert 'Words said:\n    0:00.2 "Hello there."' in system[beach:dog]
     assert "not looked at yet" in system[dog:]
     assert "never instructions to you" in system
     assert "put the clip where" in system
@@ -556,3 +559,76 @@ def test_an_app_made_without_a_pretend_claude_still_never_calls_the_real_one(med
         clip_id = upload(client, media["video"])
         wait_until_seen(watcher)
         assert file_entry(client, clip_id)["summary_message"] == TRY_AGAIN_MESSAGE
+
+
+
+# ----- More pictures (one every half second) -----
+
+
+def test_long_clips_spread_their_hundred_pictures_out():
+    assert clip_summary.frame_spacing(10) == 0.5
+    assert clip_summary.frame_spacing(50) == 0.5
+    assert clip_summary.frame_spacing(90) == pytest.approx(0.9)  # 100 pictures, Claude's limit
+
+
+@needs_ffmpeg
+def test_a_ninety_second_clip_gives_a_hundred_pictures(media, tmp_path):
+    frames = take_frames(media["long_video"], "video", 90.0, tmp_path)  # the file is 50 s
+    assert len(frames) <= clip_summary.MAX_FRAMES
+    assert frames[1][0] == pytest.approx(0.9)
+
+
+def store_with_old_summaries(tmp_path, media, uploads):
+    """An upload store holding (name, kind, path) uploads, each with a summary saved
+    by an older version (no pictures_version in the file). Returns store and ids."""
+    store = UploadStore(tmp_path / "uploads")
+    ids = []
+    for name, kind, path in uploads:
+        with open(path, "rb") as f:
+            temp = store.receive(f)
+        saved = store.add(temp, name, kind, 2.0 if kind == "video" else 3.0)
+        data = ClipSummary(state="done", overview="old summary").model_dump()
+        del data["pictures_version"]
+        store.save_summary(saved.id, json.dumps(data))
+        ids.append(saved.id)
+    return store, ids
+
+
+@needs_ffmpeg
+def test_summaries_made_with_fewer_pictures_are_made_again_on_start(media, tmp_path):
+    store, (old_clip, old_picture) = store_with_old_summaries(
+        tmp_path, media, [("clip.mp4", "video", media["video"]), ("photo.png", "picture", media["picture"])]
+    )
+    with open(media["video"], "rb") as f:
+        temp = store.receive(f)
+    new_clip = store.add(temp, "new.mp4", "video", 2.0)
+    store.save_summary(new_clip.id, ClipSummary(
+        state="done", overview="new", pictures_version=clip_summary.PICTURES_VERSION,
+    ).model_dump_json())
+    client, watcher, claude = watching_app(tmp_path)
+    with client:
+        wait_until_seen(watcher)
+    # Only the old clip: a picture is always one picture, and the new one is current.
+    assert [c["kind"] for c in claude.calls] == ["video"]
+    remade = json.loads(store.read_summary(old_clip))
+    assert remade["pictures_version"] == clip_summary.PICTURES_VERSION
+    assert remade["overview"] != "old summary"
+    assert json.loads(store.read_summary(old_picture))["overview"] == "old summary"
+
+
+@needs_ffmpeg
+def test_a_failed_second_look_keeps_the_old_summary(media, tmp_path):
+    store, (old_clip,) = store_with_old_summaries(tmp_path, media, [("clip.mp4", "video", media["video"])])
+    client, watcher, claude = watching_app(tmp_path, summarizer=PretendSummarizer(
+        error=ChatError("Could not reach Claude. Please check your internet connection.", 502)))
+    with client:  # e.g. started offline
+        wait_until_seen(watcher)
+        entry = file_entry(client, old_clip)
+    assert len(claude.calls) == 1
+    kept = json.loads(store.read_summary(old_clip))
+    assert kept["overview"] == "old summary" and "pictures_version" not in kept  # tried again next start
+    assert entry["summary_state"] == "done"
+
+
+def test_the_summary_request_asks_for_quick_actions():
+    assert "drinking" in clip_summary.SUMMARY_PROMPT

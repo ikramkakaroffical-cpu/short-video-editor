@@ -6,7 +6,7 @@ import MainScreen from "@/app/components/MainScreen";
 import UploadPanel from "@/app/components/UploadPanel";
 import { toTextItems } from "@/app/components/TextItemsEditor";
 import { toPieces, usablePieces } from "@/app/components/PiecesEditor";
-import type { ChatReply, ChatSettings, UploadedFile } from "@/lib/api";
+import { forgetAppVersion, type ChatReply, type ChatSettings, type UploadedFile } from "@/lib/api";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -1520,5 +1520,29 @@ describe("cut clips: review fixes", () => {
     );
     const [, init] = fetchMock.mock.calls.find(([url]) => url === "/api/chat")!;
     expect(JSON.parse((init as RequestInit).body as string).current.pieces).toBeNull();
+  });
+});
+
+describe("the app was updated while the page was open", () => {
+  it("asks to reload when the backend's version changes, not before", async () => {
+    forgetAppVersion();
+    fakeBackend([CLIP], { chat: [chatReply()] });
+    const pretend = globalThis.fetch;
+    let version = "build-1";
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const response = await pretend(url, init);
+      response.headers.set("X-App-Version", version);
+      return response;
+    });
+    render(<MainScreen keyHint="…abcd" onChangeKey={() => {}} />);
+    await screen.findByText("beach.mp4");
+    expect(screen.queryByText(/The app was updated/)).toBeNull();
+
+    version = "build-2"; // the app was updated and restarted
+    await userEvent.type(screen.getByLabelText("Message"), "hi");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/The app was updated. Please reload this page/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+    forgetAppVersion();
   });
 });

@@ -15,6 +15,34 @@ export const BACKEND_DOWN =
 
 const GENERIC_ERROR = "Something went wrong. Please try again.";
 
+// The app's version this page was loaded with (sent by the backend with every
+// answer). If the app is updated and restarted while the page is open, later
+// answers carry a new one: the old page can't use the new app properly, so it
+// asks the user to reload (see onAppUpdated).
+let pageVersion: string | null = null;
+const updateListeners = new Set<() => void>();
+
+/** Call `listener` when the app was updated while this page was open. Returns
+ * a function that stops listening. */
+export function onAppUpdated(listener: () => void): () => void {
+  updateListeners.add(listener);
+  return () => {
+    updateListeners.delete(listener);
+  };
+}
+
+/** For tests: forget the version this page was loaded with. */
+export function forgetAppVersion(): void {
+  pageVersion = null;
+}
+
+function noticeVersion(response: Response) {
+  const version = response.headers?.get?.("X-App-Version");
+  if (!version) return;
+  if (pageVersion === null) pageVersion = version;
+  else if (version !== pageVersion) updateListeners.forEach((listener) => listener());
+}
+
 async function request(url: string, init?: RequestInit): Promise<Response> {
   let response: Response;
   try {
@@ -22,6 +50,7 @@ async function request(url: string, init?: RequestInit): Promise<Response> {
   } catch {
     throw new Error(BACKEND_DOWN); // no answer at all: the app is not running
   }
+  noticeVersion(response);
   if (!response.ok) throw new Error(await errorMessage(response));
   return response;
 }

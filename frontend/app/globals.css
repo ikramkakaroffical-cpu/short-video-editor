@@ -251,6 +251,14 @@ progress {
   font-size: 0.875rem;
 }
 
+/* Shown when the app was updated while this page was open. */
+.update-note {
+  padding: var(--s2) var(--s5);
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.875rem;
+}
+
 .halves {
   display: grid;
   /* minmax(0, …) lets the halves shrink below their content (long file names). */

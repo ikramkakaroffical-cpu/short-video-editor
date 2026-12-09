@@ -1,5 +1,6 @@
 """The backend: a small API for the page, and the built page itself."""
 
+import hashlib
 import logging
 import re
 import threading
@@ -183,6 +184,19 @@ def minutes(seconds: float) -> str:
     return f"{whole // 60}:{whole % 60:02d}"
 
 
+def app_version(frontend_dir: Path) -> str:
+    """A short fingerprint of the built page, so an open page can tell the app was
+    updated. Made from the names of the page's code files: Next.js names each one
+    after its contents, so they change with new code but not with a rebuild of
+    the same code (index.html holds a random build id, so it can't be used: the
+    local start scripts rebuild the page on every start)."""
+    chunks = frontend_dir / "_next" / "static" / "chunks"
+    names = sorted(p.name for p in chunks.rglob("*") if p.is_file()) if chunks.is_dir() else []
+    if not names:
+        return "dev"  # no built page (e.g. tests, or npm run dev)
+    return hashlib.sha256("\n".join(names).encode()).hexdigest()[:12]
+
+
 def too_big_message() -> str:
     return f"This file is too big. The limit is {MAX_UPLOAD_BYTES // 2**20} MB."
 
@@ -219,6 +233,16 @@ def create_app(
         yield
 
     app = FastAPI(title="Short Video Editor", lifespan=lifespan)
+    version = app_version(frontend_dir)
+
+    @app.middleware("http")
+    async def tell_the_page_the_version(request: Request, call_next):
+        # Every answer says which build of the page belongs to this backend. A page
+        # still open from before an update sees a different one and asks to reload.
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers["X-App-Version"] = version
+        return response
 
     @app.middleware("http")
     async def refuse_huge_uploads(request: Request, call_next):

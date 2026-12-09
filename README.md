@@ -11,9 +11,9 @@ Make TikToks, Reels and YouTube Shorts by chatting with AI. Drop in your clips, 
 
 It runs on your own PC. You use your own Claude API key, which is saved only on your PC.
 
-**What is sent to Anthropic (Claude):** your messages to the chat, and, so the chat knows what's in your clips, a few still pictures from each clip (about one every 2 seconds; one for a picture) plus the words people say in it. The words are found on your PC: **the sound itself never leaves your PC.** Your videos stay on your PC.
+**What is sent to Anthropic (Claude):** your messages to the chat, and, so the chat knows what's in your clips, small still pictures from each clip (one every half second; one for a picture) plus the words people say in it. The words are found on your PC: **the sound itself never leaves your PC.** Your videos stay on your PC.
 
-**What it costs:** the app uses your Claude credit. Each new clip is looked at once when you add it: about 2-3 US cents for a full 1 minute 30 seconds of clips (a picture is about 0.1 cent). Each chat message costs well under 1 cent. If you update from an older version, the clips you already added are looked at the first time you start the app.
+**What it costs:** the app uses your Claude credit. Each new clip is looked at once when you add it: about 4-5 US cents for a full 1 minute 30 seconds of clips (a picture is about 0.1 cent). Each chat message costs well under 1 cent. If you update from an older version, the clips you already added are looked at (again) the first time you start the app. After updating, reload the app's page in your browser; if you forget, the page reminds you.
 
 **Everything else** (every setting, the chat, what each message means): see the [full guide](docs/GUIDE.md).
 

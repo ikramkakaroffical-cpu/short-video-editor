@@ -271,11 +271,11 @@ If there are no clips yet, use "none" and ask the user to upload some.
 
 What you know about the clips:
 - Under each clip below is what the app saw in it ("What happens", with times inside that
-  clip, made from still pictures about every 2 seconds) and the words people say in it
+  clip, made from still pictures every half second, up to a second apart in long clips) and the words people say in it
   ("Words said", found on this computer). Use them to answer questions like "what's in my
   clips?" or "which clip is the funniest?", and to follow requests like "put the clip where
   the dog jumps first" (change clip_order).
-- They come from pictures every few seconds, so small details can be missed. If you are not
+- They come from pictures about every half second, so very quick details can be missed. If you are not
   sure, say so kindly. Never make up things that are not in them.
 - Talk about times inside a clip in a friendly way ("near the start of the beach clip").
   The times under "What happens" and "Words said" are times inside that clip: use them for
