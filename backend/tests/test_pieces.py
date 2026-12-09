@@ -431,3 +431,33 @@ def test_pieces_of_a_deleted_clip_fall_back_to_whole_clips(tmp_path, media):
         response = say(client, "hello", current=current)
     assert response.status_code == 200
     assert "whole clips, in the order above" in claude.calls[0]["system"]
+
+
+# ----- The real Claude cuts (needs CLAUDE_API_KEY in .env) -----
+
+import os  # noqa: E402
+
+from tests import test_chat_api  # noqa: E402,F401  (loads .env)
+
+
+@pytest.mark.live
+@needs_ffmpeg
+@pytest.mark.skipif(not os.environ.get("CLAUDE_API_KEY"), reason="no CLAUDE_API_KEY in .env")
+def test_live_claude_cuts_clips(tmp_path, media):
+    store = KeyStore(tmp_path / "api_key.json")
+    store.save(os.environ["CLAUDE_API_KEY"])
+    with make_test_app(tmp_path, key_store=store) as client:
+        walk = upload(client, media["long_video"], "walk.mp4")  # 50 s
+        trimmed = say(client, "Cut the first 10 seconds of the walk clip, play the rest at "
+                              "double speed, and make the video.").json()
+        shorter = say(client, "Make the video exactly 10 seconds long and make it.").json()
+    assert trimmed["action"] == "make_video", trimmed
+    [piece] = trimmed["edit"]["pieces"]
+    assert piece["clip"] == walk
+    assert piece["start"] == pytest.approx(10, abs=0.5)
+    assert piece["end"] == pytest.approx(50, abs=0.5)
+    assert piece["speed"] == 2
+    assert shorter["action"] == "make_video", shorter
+    total = sum((p["end"] - p["start"]) / p["speed"] for p in shorter["edit"]["pieces"])
+    transitions = 0.5 * (len(shorter["edit"]["pieces"]) - 1)  # with the default fade
+    assert total - transitions == pytest.approx(10, abs=1.5)
