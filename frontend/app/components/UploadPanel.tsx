@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import {
   deleteUpload,
+  isBeingLookedAt,
   listUploads,
+  lookAgain,
   reorderUploads,
   thumbnailUrl,
   uploadFile,
@@ -13,6 +15,7 @@ import {
   type UploadedFile,
 } from "@/lib/api";
 import { formatDuration, formatSize } from "@/lib/format";
+import { usePolling } from "@/lib/usePolling";
 import MakeVideoBar from "./MakeVideoBar";
 import Timeline from "./Timeline";
 
@@ -54,8 +57,70 @@ function describe(file: UploadedFile): string {
   return `${KINDS[file.kind].name}, ${formatDuration(file.seconds)}, ${formatSize(file.size)}`;
 }
 
+/** Whether the chat knows what happens in a clip or picture (not for music).
+ * It is a status area, so screen readers say when it changes. */
+function SummaryLine(props: {
+  file: UploadedFile;
+  watchMessage: string | null;
+  onLookAgain: (file: UploadedFile) => void;
+}) {
+  return (
+    <span className="file-look-status" role="status">
+      <SummaryText {...props} />
+    </span>
+  );
+}
+
+function SummaryText(props: {
+  file: UploadedFile;
+  watchMessage: string | null;
+  onLookAgain: (file: UploadedFile) => void;
+}) {
+  const { file } = props;
+  switch (file.summary_state) {
+    case "waiting":
+      return <span className="file-look">Waiting for the chat to look at it…</span>;
+    case "watching":
+      return (
+        <span className="file-look">
+          The chat is looking at it…{props.watchMessage ? ` ${props.watchMessage}` : ""}
+        </span>
+      );
+    case "done":
+      return (
+        <span className="file-look" title={file.summary ?? undefined}>
+          Seen: {file.summary}
+        </span>
+      );
+    case "failed":
+      return (
+        <span className="file-look failed">
+          <span className="error">{file.summary_message}</span>{" "}
+          <button
+            type="button"
+            className="link-button"
+            aria-label={`Try again with ${file.name}`}
+            onClick={() => props.onLookAgain(file)}
+          >
+            Try again
+          </button>
+        </span>
+      );
+    default:
+      return null;
+  }
+}
+
 /** One uploaded file: its preview, name and details, then its buttons. */
-function FileRow({ file, children }: { file: UploadedFile; children: ReactNode }) {
+function FileRow({
+  file,
+  summary,
+  children,
+}: {
+  file: UploadedFile;
+  summary?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <li className="file-row">
       {file.has_thumbnail ? (
@@ -70,6 +135,7 @@ function FileRow({ file, children }: { file: UploadedFile; children: ReactNode }
       <span className="file-info">
         <span className="file-name">{file.name}</span>
         <span className="file-meta">{describe(file)}</span>
+        {summary}
       </span>
       <span className="row-actions">{children}</span>
     </li>
@@ -130,6 +196,25 @@ export default function UploadPanel({ order = null, onSettingsChange }: Props) {
       .catch((e: Error) => setListError(e.message));
   }, []);
 
+  // While the chat is looking at clips, ask once a second how it is going.
+  // An answer older than a later change (upload, delete, reorder) is ignored.
+  const watching = list?.files.some(isBeingLookedAt) ?? false;
+  const polling = useRef(false); // a slow answer is waited for, not asked again
+  const askList = useCallback(async () => {
+    if (polling.current) return null;
+    polling.current = true;
+    try {
+      const request = ++latestRequest.current;
+      return { request, fresh: await listUploads() };
+    } finally {
+      polling.current = false;
+    }
+  }, []);
+  const onListAnswer = useCallback((answer: { request: number; fresh: UploadList } | null) => {
+    if (answer && answer.request === latestRequest.current) setList(answer.fresh);
+  }, []);
+  usePolling(watching, askList, onListAnswer, setListError);
+
   // An order from the chat: put the clips in its order (every clip once, music
   // last), then pass it on. If reordering fails, stop: the error is shown and
   // no video is made in the wrong order.
@@ -143,6 +228,7 @@ export default function UploadPanel({ order = null, onSettingsChange }: Props) {
     const follow = async () => {
       if (ordered.join() !== clipIds.join()) {
         try {
+          latestRequest.current++; // an older list answer must not undo this
           setList(await reorderUploads([...ordered, ...songIds]));
           setListError(null);
         } catch (e) {
@@ -220,7 +306,19 @@ export default function UploadPanel({ order = null, onSettingsChange }: Props) {
     if (to < 0 || to >= ids.length) return;
     [ids[from], ids[to]] = [ids[to], ids[from]];
     try {
+      latestRequest.current++; // an older list answer must not undo this
       setList(await reorderUploads(ids));
+      setListError(null);
+    } catch (e) {
+      setListError((e as Error).message);
+    }
+  }
+
+  // Look at a clip again after it failed.
+  async function retryLook(file: UploadedFile) {
+    try {
+      latestRequest.current++;
+      setList(await lookAgain(file.id));
       setListError(null);
     } catch (e) {
       setListError((e as Error).message);
@@ -337,7 +435,17 @@ export default function UploadPanel({ order = null, onSettingsChange }: Props) {
             ))}
 
             {clips.map((file) => (
-              <FileRow key={file.id} file={file}>
+              <FileRow
+                key={file.id}
+                file={file}
+                summary={
+                  <SummaryLine
+                    file={file}
+                    watchMessage={list?.watch_message ?? null}
+                    onLookAgain={retryLook}
+                  />
+                }
+              >
                 <button
                   type="button"
                   className="icon-button"

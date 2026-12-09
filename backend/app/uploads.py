@@ -4,6 +4,8 @@ Each upload is stored as three files with the same random id:
     abc123def456.mp4         the file itself
     abc123def456.json        its details (original name, kind, length, size)
     abc123def456.thumb.jpg   a small preview picture (not for music)
+    abc123def456.summary.json  what happens in it, for the chat (clips and
+                               pictures, once the app has looked at it)
 The original file name is only kept for showing; it is never used as a path.
 
 The order the user chose is kept in order.txt (one id per line). Files not in
@@ -36,6 +38,11 @@ class Upload(BaseModel):
     seconds: float
     size: int
     has_thumbnail: bool
+    # Whether the chat knows what happens in it (filled in for the page, not saved
+    # here): "waiting", "watching", "done" or "failed"; None for music.
+    summary_state: str | None = None
+    summary: str | None = None  # one sentence about the clip, once done
+    summary_message: str | None = None  # why looking at it failed
 
 
 def clip_seconds(files: list[Upload]) -> float:
@@ -97,6 +104,8 @@ class UploadStore:
         """All uploads in the user's order. Broken or half-deleted entries are skipped."""
         entries = []
         for path in self.folder.glob("*.json"):
+            if path.name.endswith(".summary.json"):
+                continue  # what happens in a clip, not a file's details
             details = self._read(path)
             if details and (self.folder / details["file"]).is_file():
                 entries.append(details)
@@ -126,8 +135,41 @@ class UploadStore:
             return False
         (self.folder / details["file"]).unlink(missing_ok=True)
         self._thumbnail(upload_id).unlink(missing_ok=True)
+        self._summary(upload_id).unlink(missing_ok=True)
         self._details(upload_id).unlink(missing_ok=True)
         return True
+
+    def get(self, upload_id: str) -> Upload | None:
+        details = self._valid_details(upload_id)
+        return Upload(**details) if details and (self.folder / details["file"]).is_file() else None
+
+    def save_summary(self, upload_id: str, text: str) -> bool:
+        """Keep what happens in an upload (JSON text). False if the upload is gone."""
+        if self.get(upload_id) is None:
+            return False
+        temp = self._summary(upload_id).with_suffix(".tmp")
+        temp.write_text(text, encoding="utf-8")
+        for attempt in range(5):
+            try:
+                temp.replace(self._summary(upload_id))
+                return True
+            except PermissionError:
+                # On Windows the old summary can't be replaced while the page is
+                # reading it (a moment). Try again shortly.
+                if attempt == 4:
+                    temp.unlink(missing_ok=True)
+                    raise
+                time.sleep(0.1)
+        return True
+
+    def read_summary(self, upload_id: str) -> str | None:
+        """The saved summary (JSON text), or None if there is none yet."""
+        if not ID_PATTERN.fullmatch(upload_id):
+            return None
+        try:
+            return self._summary(upload_id).read_text(encoding="utf-8")
+        except OSError:
+            return None
 
     def thumbnail_path(self, upload_id: str) -> Path | None:
         if not self._valid_details(upload_id):
@@ -151,6 +193,9 @@ class UploadStore:
 
     def _thumbnail(self, upload_id: str) -> Path:
         return self.folder / f"{upload_id}.thumb.jpg"
+
+    def _summary(self, upload_id: str) -> Path:
+        return self.folder / f"{upload_id}.summary.json"
 
     def _valid_details(self, upload_id: str) -> dict | None:
         # Only ids we created are accepted, so a request can never reach other paths.

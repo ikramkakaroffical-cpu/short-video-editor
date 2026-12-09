@@ -328,9 +328,15 @@ progress {
 .chat-form {
   display: flex;
   gap: var(--s2);
-  align-items: flex-end;
-  padding: var(--s4) var(--s5) var(--s5);
+  padding: var(--s4) var(--s5) var(--s3);
   border-top: 1px solid var(--border);
+}
+
+.chat-privacy {
+  margin: 0;
+  padding: 0 var(--s5) var(--s4);
+  font-size: var(--text-small);
+  color: var(--gray);
 }
 
 .chat-form textarea {
@@ -472,6 +478,27 @@ progress {
   font-size: var(--text-small);
   color: var(--gray);
   font-variant-numeric: tabular-nums;
+}
+
+/* What the chat saw in the clip: up to two lines, then cut short with …
+   (full text on hover). */
+.file-look {
+  font-size: var(--text-small);
+  color: var(--gray);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.file-look.failed {
+  display: block;
+}
+
+.file-look .link-button {
+  padding: 0;
+  font-size: inherit;
 }
 
 .row-actions {
@@ -742,6 +769,7 @@ progress {
   .tab-panel,
   .make-bar,
   .chat-form,
+  .chat-privacy,
   .messages {
     padding-left: var(--s4);
     padding-right: var(--s4);

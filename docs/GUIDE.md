@@ -7,6 +7,7 @@ This guide explains everything the app can do. To install it and make your first
 - [First time you open the app](#first-time-you-open-the-app)
 - [Uploading your files](#uploading-your-files)
 - [Using the chat](#using-the-chat)
+- [The chat sees your clips](#the-chat-sees-your-clips)
 - [Making a video](#making-a-video)
 - [If something goes wrong](#if-something-goes-wrong)
 - [Credits](#credits)
@@ -63,8 +64,38 @@ Good to know:
 - **Every clip is used.** The chat can change the order, but never leaves a clip out. It uses one transition for all the joins.
 - **Follow-ups work.** The chat knows what is set right now and remembers the conversation, so "make the title shorter" or "use a fade instead" work. Refreshing the page starts a new conversation.
 - If something can't be done (for example a text that is too long), the reply says so in grey underneath, and nothing is changed.
-- The chat uses your Claude API key. Each message is a small request to Anthropic, which uses a little of your Claude credit. Your names for files are sent as part of it; your videos and sound are not.
+- The chat uses your Claude API key. Each message is a small request to Anthropic, which uses a little of your Claude credit (well under 1 cent). Your names for files and what the chat saw in your clips (see below) are sent as part of it; your videos and sound are not.
 - While a video is being made or the words are being found, the chat changes nothing; wait until it is finished.
+
+## The chat sees your clips
+
+The chat knows what happens in each clip, not just its name and length. So you can ask things like:
+
+- "What's in my clips?"
+- "Which clip is the funniest?"
+- "Put the clip where the dog jumps first."
+- "Start with the picture of the cake."
+
+How it works:
+
+1. When you add a clip or picture, the app looks at it once, in the background (you can keep working). It takes still pictures from the clip, about one every 2 seconds (one for a picture), and finds the words people say, on your PC.
+2. Claude looks at those pictures and words once and writes a short timed summary, for example "0:00-0:03 beach wide shot, 0:04 dog jumps into the water, 0:06 person laughs at the camera". It is saved next to the upload (`data/uploads/<id>.summary.json`), so it is never made twice and chatting stays fast.
+3. Every chat message includes these summaries and the words said, with their times.
+
+Under each clip in **Your files** you see how it is going:
+
+- **Waiting for the chat to look at it…**: it is in line (clips are looked at one at a time).
+- **The chat is looking at it…**: the first time, this also says the speech model is downloading (about 145 MB, only once; the same model as for captions).
+- **Seen: …**: one sentence about what the chat saw. Point at it to read all of it.
+- A red message with **Try again**: it didn't work (for example no internet). Click **Try again**.
+
+Good to know:
+
+- **What leaves your PC:** the still pictures (small, about 512 pixels) and the words found on your PC go to Anthropic (Claude). **The sound itself never leaves your PC.** The chat says this under the typing box too.
+- **Cost:** about 2-3 US cents for a full 1 minute 30 seconds of clips, once; a picture is about 0.1 cent. Deleting and adding the same clip again looks at it again.
+- **Music** is not looked at.
+- It sees a picture every 2 seconds, so very quick moments can be missed. Whole clips are always used: the chat can change their order, not cut them.
+- Clips you added before this feature, or while the app was closed during looking, are looked at the next time the app starts.
 
 ## Making a video
 
@@ -145,6 +176,9 @@ Every finished video is also kept in `data/outputs/`, named by date and time, fo
 - **"Could not reach Claude"**: check your internet connection. The chat needs internet; the rest of the app doesn't.
 - **"Sorry, I didn't quite get that"**: say it another way, more simply.
 - **"Hmm, I couldn't do that one: …"**: Claude chose something the app doesn't allow (the reason follows). Nothing was changed; ask again in a different way, or change it by hand.
+- **"The chat couldn't look at this clip. Please try again."** (under a clip): click **Try again**. If it keeps happening, the clip may be damaged.
+- **"Could not reach Claude"** or **"Claude is busy right now"** (under a clip): check your internet or wait a minute, then click **Try again**.
+- **"Please add your Claude API key first."** (under a clip): add your key with **Change key**, then click **Try again**.
 
 ## Credits
 
