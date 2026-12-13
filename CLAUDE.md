@@ -33,7 +33,20 @@ Done and merged into `main` (one PR each):
 | NOED-14 | Step 12: size and quality (fit or fill per piece, keep left/centre/right in view, file size Best/Smaller/Smallest) | #17 |
 | — | Redesign: dark navy with subtle frosted glass, glass buttons, bigger text (asked by the user; no Jira issue) | #18 |
 
-Every planned step (NOED-2 to NOED-14) is built. New work comes from the user (a new Jira issue, or a request in the chat).
+Still to build (created by the user on 2026-12-09, in this order; the full text with "Done when" is in each Jira issue, read it before building):
+
+| Jira | Step | What it asks |
+|---|---|---|
+| NOED-15 | Plan, then approve | After "make a video", the chat shows a short plan in plain words (clips, order, where each is cut, total length) with **Approve** and **Change**; nothing is made before Approve; the approved plan matches the video; the plan is saved and still shown after a refresh. |
+| NOED-16 | Job instructions -> checklist | A box for pasting long job instructions (longer than a chat message) that become an editable checklist of measurable lines (length, which clips, captions on/off, music on/off, text, file size, fill or not), plus a separate "for you to judge" list. An optional "cuts must not be more than 90% alike" line only when the instructions mention Launchpoint or ask for different cuts. The plan (NOED-15) follows the checklist. |
+| NOED-17 | Check the finished video | After each video, measure it and show every checklist line as Passed or Failed, starting with cheap, certain checks (length, file size, shape, has sound, number of clips). A failed line is explained and fixed only after the user approves, at most two tries. "For you to judge" lines are shown as reminders. No AI watching the video yet. |
+| NOED-18 | Several different cuts | "Make 5 different cuts": one plan per cut for approval, made one after another, all finished videos in a list (play and save each), each cut with its own captions. Only with the "not alike" line: compare each pair and warn above 90%. |
+
+Suggested order (the order the cards were written in): NOED-15, then 16, 17, 18, because each builds on the one before. Notes from reading the code before building (checked on 2026-12-09):
+- **NOED-15:** today the page makes the video as soon as the chat answers "make_video" (`MakeVideoBar.tsx`, the chat-order effect calls `make(choice)`), and all settings live only in the page (lost on refresh). Needs a held "plan waiting for approval" and a saved plan (backend). The Pieces tab and timeline already show clips, order and cuts.
+- **NOED-16:** a chat message is at most 2000 characters (`MAX_MESSAGE_CHARS` in `chat.py`), so the instructions need their own box and request. The checklist can be a Structured Outputs answer like `AiEdit`, with a fixed set of line types the app can measure.
+- **NOED-17:** a finished `VideoJob` keeps only the file name, not the plan it was made from, so the plan must be saved with the video. Length, size, shape and sound can be measured with ffprobe (`media.py`); `take_frames`, `sound_for_listening` and `captions.listen` also work on a finished video for later checks. The fix loop needs the chat (which never starts a job) and the one-at-a-time video job to work together, with the two-try limit.
+- **NOED-18:** only one video job at a time, holding one video (`JobRunner`, `VideoJob.video`), and the page shows only the newest video; captions belong to one exact cut (`clipsKey`). The "alike" score can compare two plans' pieces (no Claude needed).
 
 NOED-1 is the project summary, not a build step. There is no NOED-8. The full Jira text of each issue has the user's decisions; read it before building.
 
@@ -55,7 +68,7 @@ NOED-1 is the project summary, not a build step. There is no NOED-8. The full Ji
 14. **PR #16 (NOED-13):** cut clips any way, built in autonomous mode. The edit plan is pieces of clips (clip, from, to, speed); the backend checks every piece and the finished length; FFmpeg reads each piece from its start and changes its speed; captions are found for the cut video; the chat answers with pieces (trim, remove a middle part, reuse, slow motion, "make it 30 seconds", highlights from what it saw and heard); a Pieces tab shows and fixes them by hand. The user's own container was running on `data/` during the loop: it was left alone, and the real app was tested on other ports with the test folders (see Working notes).
 15. **PR #17 (NOED-14):** size and quality, built in autonomous mode after the user answered the open questions (fit by default, look at clips again for "where", File size in the bottom bar, fit/fill on each piece card). Each piece fits (black bars) or fills (zoomed, cropped, never stretched) keeping the left, centre or right in view; a File size menu (Best / Smaller / Smallest); the chat sets both; clip summaries note where the main subject is, so "keep me in the picture" picks the side. Tested both ways on test folders and in a real Edge window.
 16. **PR #18 (no Jira, asked by the user):** redesign to a clean dark navy look with subtle frosted glass and glass buttons, text about 10% bigger (see "Color Scheme"). Only `globals.css` changed; checked with before/after screenshots in a real Edge window.
-17. **Next:** nothing planned; wait for the user.
+17. **Next:** NOED-15 (plan, then approve), then NOED-16, 17 and 18. Start only when the user says so.
 
 ### What the user sees
 
